@@ -1,0 +1,575 @@
+// Gemini API 整合模組：
+// 1. Gemini Live API (BidiGenerateContent WebSocket 雙向即時語音家教)
+// 2. Gemini REST API (原生聽音重音批改 + AI 動態出題)
+(function () {
+  "use strict";
+
+  const STORAGE_KEYS = {
+    apiKey: "jlpt_karaoke_gemini_key",
+    restModel: "jlpt_karaoke_gemini_rest_model",
+    liveModel: "jlpt_karaoke_gemini_live_model",
+    topicPrompt: "jlpt_karaoke_gemini_topic"
+  };
+
+  function getConfig() {
+    return {
+      apiKey: (localStorage.getItem(STORAGE_KEYS.apiKey) || "").trim(),
+      restModel:
+        (localStorage.getItem(STORAGE_KEYS.restModel) || "").trim() ||
+        "gemini-2.5-flash",
+      liveModel:
+        (localStorage.getItem(STORAGE_KEYS.liveModel) || "").trim() ||
+        "gemini-2.5-flash-native-audio-preview-12-2025",
+      topicPrompt: (localStorage.getItem(STORAGE_KEYS.topicPrompt) || "").trim()
+    };
+  }
+
+  function saveConfig({ apiKey, restModel, liveModel, topicPrompt }) {
+    if (apiKey !== undefined) localStorage.setItem(STORAGE_KEYS.apiKey, apiKey.trim());
+    if (restModel !== undefined)
+      localStorage.setItem(STORAGE_KEYS.restModel, restModel.trim() || "gemini-2.5-flash");
+    if (liveModel !== undefined)
+      localStorage.setItem(
+        STORAGE_KEYS.liveModel,
+        liveModel.trim() || "gemini-2.5-flash-native-audio-preview-12-2025"
+      );
+    if (topicPrompt !== undefined)
+      localStorage.setItem(STORAGE_KEYS.topicPrompt, topicPrompt.trim());
+  }
+
+  function clearApiKey() {
+    localStorage.removeItem(STORAGE_KEYS.apiKey);
+  }
+
+  // ==================== 工具函式：Base64 與 PCM 音訊轉換 ====================
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToUint8Array(base64) {
+    const binary = atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || "");
+        const idx = res.indexOf(",");
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function downsampleFloat32ToInt16(float32Array, inputSampleRate, targetRate) {
+    if (inputSampleRate === targetRate) {
+      const out = new Int16Array(float32Array.length);
+      for (let i = 0; i < float32Array.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32Array[i]));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      return out;
+    }
+    const ratio = inputSampleRate / targetRate;
+    const newLength = Math.floor(float32Array.length / ratio);
+    const out = new Int16Array(newLength);
+    for (let i = 0; i < newLength; i++) {
+      const idx = i * ratio;
+      const idxFloor = Math.floor(idx);
+      const idxCeil = Math.min(idxFloor + 1, float32Array.length - 1);
+      const frac = idx - idxFloor;
+      const sample =
+        float32Array[idxFloor] * (1 - frac) + float32Array[idxCeil] * frac;
+      const clamped = Math.max(-1, Math.min(1, sample));
+      out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    }
+    return out;
+  }
+
+  // ==================== 模式 B-1：Gemini 原生聽音重音＆文法批改 ====================
+  async function gradeRecordingWithGemini({ question, audioBlob, transcript }) {
+    const cfg = getConfig();
+    if (!cfg.apiKey) {
+      throw new Error("尚未設定 Gemini API Key，請先點擊右上角「🔑 Gemini API」填入免費 Key。");
+    }
+
+    const refJapanese = question.chunks.map((c) => c.surface).join("");
+    const refPitch = question.chunks.map((c) => c.reading).join(" ");
+
+    const promptText = `你是一位精通「東京標準語高低重音 (Pitch Accent)」與 JLPT N5-N2 口說教學的專業日文家教。
+請針對學習者的日文口說進行精準、友善且實用的繁體中文批改。
+
+【題目資訊】
+- 級別與特訓：${question.level} / ${question.categoryLabel} (${question.targetBadge || ""})
+- 中文題目：${question.zh}
+- 情境說明：${question.situation || "一般口語"}
+- 參考日文：${refJapanese}
+- 參考重音標記（＼代表此拍後下降）：${refPitch}
+- 瀏覽器初步語音辨識文字（僅供參考，請優先以音訊為準）：${transcript || "（無文字稿）"}
+
+請依以下 4 點精簡回覆（使用繁體中文，重點明確）：
+1. 【你實際說出的日文】：寫出你聽到的句子。
+2. 【綜合評分】：文法接續 / 敬語自然度 / 重音語調（各給 1~5 顆星）。
+3. 【重音與變化修正】：如果學習者用了不同但合法的日文講法，請先肯定！並明確指出任何動詞變化、助詞接續、敬語誤用，或音訊中聽出的高低重音偏差（請用「＼」標出正確重音核）。
+4. 【一句話加強建議】：給一句最道地的母語者口說替換或跟讀重點。`;
+
+    const parts = [{ text: promptText }];
+    if (audioBlob && audioBlob.size > 0) {
+      const base64Audio = await blobToBase64(audioBlob);
+      parts.push({
+        inline_data: {
+          mime_type: audioBlob.type || "audio/webm",
+          data: base64Audio
+        }
+      });
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      cfg.restModel
+    )}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: { temperature: 0.4 }
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || `Gemini API 錯誤 (${res.status})`);
+    }
+    const text =
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("\n") ||
+      "（Gemini 未回傳批改文字）";
+    return text.trim();
+  }
+
+  // ==================== 模式 B-2：Gemini AI 動態出題 (JSON) ====================
+  async function generateQuestionsWithGemini({ level, category, customTopic, count = 3 }) {
+    const cfg = getConfig();
+    if (!cfg.apiKey) {
+      throw new Error("尚未設定 Gemini API Key，請先點擊右上角「🔑 Gemini API」填入免費 Key。");
+    }
+
+    const levelStr = level === "ALL" ? "N5 到 N2 混合" : level;
+    const catMap = {
+      ALL: "動詞變化、敬語轉換、易錯文法接續、東京重音陷阱混合",
+      verb: "動詞變化（て形/ない形/可能/意向/使役受身/口語縮約）",
+      keigo: "敬語轉換（尊敬語、謙讓語、商務緩衝語）",
+      grammar: "JLPT 易錯文法接續（詞塊綁定）",
+      accent: "東京標準語高低重音陷阱（起伏變化、同音異義、複合動詞）"
+    };
+    const catStr = catMap[category] || catMap.ALL;
+
+    const prompt = `請幫我設計 ${count} 題全新的「JLPT 中翻日卡拉OK口說練習題」。
+目標級別：${levelStr}
+特訓主題：${catStr}
+${customTopic ? `學習者特別要求：${customTopic}` : ""}
+
+請嚴格輸出 JSON 陣列（不要加 markdown 圍欄），每題物件結構如下：
+{
+  "level": "N5" | "N4" | "N3" | "N2",
+  "category": "verb" | "keigo" | "grammar" | "accent",
+  "categoryLabel": "動詞變化" | "敬語轉換" | "文法接續" | "重音陷阱",
+  "targetBadge": "簡短考點標籤，例如 ～うちに 或 謙讓語（對客戶）",
+  "zh": "自然流暢的繁體中文題目（10~25字，適合一口氣口說）",
+  "situation": "簡短情境與對象提示",
+  "chunks": [
+    { "surface": "漢字與送假名詞塊", "reading": "純平假名或片假名並用「＼」標出東京標準重音下降核（平板型不加＼，每個 chunk 最多一個＼）" }
+  ],
+  "grammarHint": "繁體中文文法接續或動詞變化提示（不要直接破梗整句答案）",
+  "accentHint": "繁體中文重音規律提示（解釋為何在該拍下降或平板）",
+  "breakdown": "關鍵變化拆解",
+  "trap": "華語母語者常見口說陷阱提醒"
+}
+務必確保每個 chunk 的 reading 都是正確的東京標準語 NHK 重音，且只包含假名與「＼」（不可含漢字或標點）。`;
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      cfg.restModel
+    )}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.75,
+          responseMimeType: "application/json"
+        }
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || `Gemini API 錯誤 (${res.status})`);
+    }
+
+    const rawText =
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "[]";
+    const parsed = JSON.parse(rawText);
+    const list = Array.isArray(parsed) ? parsed : parsed.questions || [];
+
+    return list
+      .filter((q) => q && q.zh && Array.isArray(q.chunks) && q.chunks.length > 0)
+      .map((q, idx) => ({
+        id: `ai-${Date.now()}-${idx}`,
+        level: ["N5", "N4", "N3", "N2"].includes(q.level) ? q.level : "N3",
+        category: ["verb", "keigo", "grammar", "accent"].includes(q.category)
+          ? q.category
+          : "grammar",
+        categoryLabel: q.categoryLabel || "AI 特訓",
+        targetBadge: `✨ AI出題：${q.targetBadge || "口說特訓"}`,
+        zh: q.zh,
+        situation: q.situation || "Gemini 動態生成口說練習題",
+        chunks: q.chunks.map((c) => ({
+          surface: String(c.surface || ""),
+          reading: String(c.reading || "")
+        })),
+        grammarHint: q.grammarHint || "",
+        accentHint: q.accentHint || "",
+        breakdown: q.breakdown || "",
+        trap: q.trap || ""
+      }));
+  }
+
+  // ==================== 模式 A：Gemini Live API 即時雙向語音家教 ====================
+  class GeminiLiveCoach {
+    constructor({ onStatus, onLog, onError }) {
+      this.onStatus = onStatus || (() => {});
+      this.onLog = onLog || (() => {});
+      this.onError = onError || (() => {});
+
+      this.ws = null;
+      this.isConnected = false;
+      this.micStream = null;
+      this.inputAudioCtx = null;
+      this.processorNode = null;
+      this.outputAudioCtx = null;
+      this.nextPlayTime = 0;
+      this.activeSources = [];
+      this.aiTextBuffer = "";
+      this.userTextBuffer = "";
+    }
+
+    buildSystemInstruction(question) {
+      const qContext = question
+        ? `\n目前學習者畫面上的練習題如下：
+- 級別與考點：${question.level} / ${question.categoryLabel} (${question.targetBadge || ""})
+- 中文題目：${question.zh}
+- 參考日文：${question.chunks.map((c) => c.surface).join("")}
+- 參考東京重音：${question.chunks.map((c) => c.reading).join(" ")}
+- 關鍵陷阱：${question.trap || ""}`
+        : "";
+
+      return `你是親切、專業且節奏明快的「JLPT 日文口說與東京重音即時家教」。
+你的任務是透過即時語音跟台灣／華語學習者做「中翻日口說對練」，特別專注於：動詞變化、敬語轉換、文法接續、東京標準語高低重音。
+互動原則：
+1. 請用自然簡潔的繁體中文引導與點評，並用清晰標準的東京日文唸出正確示範句（每次回覆保持精簡，大約 10~20 秒內說完，讓學習者有充分時間開口練習）。
+2. 聽到學習者開口說日文時，直接針對他們的「語調重音高低」、「動詞變化」或「敬語是否誤用」給即時回饋；若講得很好，熱情稱讚後可追問一個進階變化（例如：改成敬語版／否定形／過去式）或出下一句練習。
+3. 連線剛開始時，先簡短打招呼並直接請學習者試著把目前畫面上的中文題目翻成日文說出來。${qContext}`;
+    }
+
+    async connect(currentQuestion) {
+      const cfg = getConfig();
+      if (!cfg.apiKey) {
+        throw new Error("尚未設定 Gemini API Key，請先點擊右上角「🔑 Gemini API」填入免費 Key。");
+      }
+
+      this.disconnect();
+      this.onStatus("connecting", "連線中...");
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
+        cfg.apiKey
+      )}`;
+
+      await this._startMicCapture();
+
+      return new Promise((resolve, reject) => {
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
+        let settled = false;
+
+        ws.onopen = () => {
+          const setupPayload = {
+            setup: {
+              model: `models/${cfg.liveModel}`,
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: "Aoede"
+                    }
+                  }
+                }
+              },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              systemInstruction: {
+                parts: [{ text: this.buildSystemInstruction(currentQuestion) }]
+              }
+            }
+          };
+          ws.send(JSON.stringify(setupPayload));
+        };
+
+        ws.onmessage = async (event) => {
+          try {
+            const raw =
+              event.data instanceof Blob ? await event.data.text() : String(event.data);
+            const msg = JSON.parse(raw);
+
+            if (msg.setupComplete) {
+              this.isConnected = true;
+              this.onStatus("connected", "通話中（可直接開口說日文）");
+              this.onLog("system", "✅ 已連線至 Gemini Live 即時語音家教！請直接對麥克風說話。");
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+              // 觸發家教先打招呼並開始考題
+              this.sendText("老師你好！請開始考我目前畫面上這題，聽我唸完幫我糾正文法跟重音。");
+              return;
+            }
+
+            const sc = msg.serverContent;
+            if (!sc) return;
+
+            // 使用者插話打斷 AI 時，立刻清空播放佇列
+            if (sc.interrupted) {
+              this._stopAudioPlayback();
+            }
+
+            // 接收即時輸入語音轉錄
+            if (sc.inputTranscription && sc.inputTranscription.text) {
+              this.userTextBuffer += sc.inputTranscription.text;
+            }
+
+            // 接收 AI 語音轉錄文字
+            if (sc.outputTranscription && sc.outputTranscription.text) {
+              this.aiTextBuffer += sc.outputTranscription.text;
+            }
+
+            // 接收 AI 原生語音音訊 (24kHz PCM) 或文字
+            if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+              for (const part of sc.modelTurn.parts) {
+                if (part.inlineData && part.inlineData.data) {
+                  this._enqueuePcm24k(part.inlineData.data);
+                }
+                if (part.text) {
+                  this.aiTextBuffer += part.text;
+                }
+              }
+            }
+
+            if (sc.turnComplete) {
+              if (this.userTextBuffer.trim()) {
+                this.onLog("user", this.userTextBuffer.trim());
+                this.userTextBuffer = "";
+              }
+              if (this.aiTextBuffer.trim()) {
+                this.onLog("ai", this.aiTextBuffer.trim());
+                this.aiTextBuffer = "";
+              }
+            }
+          } catch (err) {
+            console.error("Live message parse error:", err);
+          }
+        };
+
+        ws.onerror = () => {
+          const msg = "Gemini Live WebSocket 連線失敗，請檢查 API Key 或 Live 模型名稱是否正確。";
+          this.onError(msg);
+          if (!settled) {
+            settled = true;
+            reject(new Error(msg));
+          }
+          this.disconnect();
+        };
+
+        ws.onclose = (ev) => {
+          const wasConnected = this.isConnected;
+          this.disconnect();
+          if (!settled) {
+            settled = true;
+            reject(new Error(`連線被伺服器關閉 (code ${ev.code}: ${ev.reason || "請確認 API Key 與模型名稱"})`));
+          } else if (wasConnected) {
+            this.onLog("system", `通話已結束 (code ${ev.code})。`);
+          }
+        };
+      });
+    }
+
+    async _startMicCapture() {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      this.micStream = stream;
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.inputAudioCtx = new AudioCtx();
+      const source = this.inputAudioCtx.createMediaStreamSource(stream);
+
+      // 4096 buffer 確保各瀏覽器穩定無卡頓
+      const processor = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
+      this.processorNode = processor;
+
+      processor.onaudioprocess = (e) => {
+        if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const floatData = e.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleFloat32ToInt16(
+          floatData,
+          this.inputAudioCtx.sampleRate,
+          16000
+        );
+        const b64 = arrayBufferToBase64(pcm16.buffer);
+        this.ws.send(
+          JSON.stringify({
+            realtimeInput: {
+              mediaChunks: [
+                {
+                  mimeType: "audio/pcm;rate=16000",
+                  data: b64
+                }
+              ]
+            }
+          })
+        );
+      };
+
+      source.connect(processor);
+      processor.connect(this.inputAudioCtx.destination);
+    }
+
+    _enqueuePcm24k(base64Data) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!this.outputAudioCtx) {
+        this.outputAudioCtx = new AudioCtx({ sampleRate: 24000 });
+      }
+      if (this.outputAudioCtx.state === "suspended") {
+        this.outputAudioCtx.resume();
+      }
+
+      const bytes = base64ToUint8Array(base64Data);
+      const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) {
+        float32[i] = int16[i] / 32768;
+      }
+
+      const audioBuf = this.outputAudioCtx.createBuffer(1, float32.length, 24000);
+      audioBuf.copyToChannel(float32, 0);
+
+      const src = this.outputAudioCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(this.outputAudioCtx.destination);
+
+      const now = this.outputAudioCtx.currentTime;
+      const startAt = Math.max(now + 0.02, this.nextPlayTime);
+      src.start(startAt);
+      this.nextPlayTime = startAt + audioBuf.duration;
+
+      this.activeSources.push(src);
+      src.onended = () => {
+        this.activeSources = this.activeSources.filter((s) => s !== src);
+      };
+    }
+
+    _stopAudioPlayback() {
+      this.activeSources.forEach((s) => {
+        try {
+          s.stop();
+        } catch (_) {}
+      });
+      this.activeSources = [];
+      this.nextPlayTime = 0;
+    }
+
+    sendText(text) {
+      if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      this.ws.send(
+        JSON.stringify({
+          clientContent: {
+            turns: [{ role: "user", parts: [{ text }] }],
+            turnComplete: true
+          }
+        })
+      );
+      this.onLog("user", text);
+    }
+
+    syncQuestion(question) {
+      if (!question || !this.isConnected) return;
+      const refJp = question.chunks.map((c) => c.surface).join("");
+      const refPitch = question.chunks.map((c) => c.reading).join(" ");
+      this.sendText(
+        `我換到新題目了！\n中文題目：${question.zh}（${question.level} ${question.categoryLabel}）\n參考解答：${refJp}\n重音核：${refPitch}\n請聽我說這一句，或引導我練習！`
+      );
+    }
+
+    disconnect() {
+      this.isConnected = false;
+      this._stopAudioPlayback();
+
+      if (this.processorNode) {
+        try {
+          this.processorNode.disconnect();
+        } catch (_) {}
+        this.processorNode = null;
+      }
+      if (this.inputAudioCtx) {
+        try {
+          this.inputAudioCtx.close();
+        } catch (_) {}
+        this.inputAudioCtx = null;
+      }
+      if (this.micStream) {
+        this.micStream.getTracks().forEach((t) => t.stop());
+        this.micStream = null;
+      }
+      if (this.ws) {
+        try {
+          this.ws.onclose = null;
+          this.ws.onerror = null;
+          this.ws.close();
+        } catch (_) {}
+        this.ws = null;
+      }
+      this.onStatus("disconnected", "未連線");
+    }
+  }
+
+  window.GeminiIntegration = {
+    getConfig,
+    saveConfig,
+    clearApiKey,
+    gradeRecordingWithGemini,
+    generateQuestionsWithGemini,
+    GeminiLiveCoach
+  };
+})();

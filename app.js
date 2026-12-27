@@ -1,0 +1,1338 @@
+// JLPT 卡拉OK口說特訓機 - 核心互動引擎
+(function () {
+  "use strict";
+
+  const SMALL_KANA = new Set("ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ".split(""));
+
+  // 將片假名轉為平假名以便統一語音比對
+  function kataToHira(str) {
+    return str.replace(/[\u30a1-\u30f6]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0x60);
+    });
+  }
+
+  // 解析單一詞塊的假名與重音核「＼」，輸出每一拍(Mora)的高低音(H/L)與下降點
+  function parseReadingToMoras(rawReading) {
+    const normalized = rawReading.replace(/[\\／'/]/g, "＼").trim();
+    const moras = [];
+
+    for (let i = 0; i < normalized.length; i++) {
+      const ch = normalized[i];
+      if (ch === "＼") {
+        if (moras.length > 0) {
+          moras[moras.length - 1].dropAfter = true;
+        }
+        continue;
+      }
+      if (/\s/.test(ch)) continue;
+
+      if (SMALL_KANA.has(ch) && moras.length > 0) {
+        moras[moras.length - 1].text += ch;
+        moras[moras.length - 1].hira = kataToHira(moras[moras.length - 1].text);
+      } else {
+        moras.push({
+          text: ch,
+          hira: kataToHira(ch),
+          dropAfter: false,
+          pitch: "L",
+          spokenHit: false
+        });
+      }
+    }
+
+    // 計算東京標準語高低音軌 (單一アクセント句，亦相容多核輸入)
+    const firstDrop = moras.findIndex((m) => m.dropAfter);
+    if (moras.length === 1) {
+      moras[0].pitch = firstDrop === 0 ? "H" : "L";
+    } else if (firstDrop === -1) {
+      // 平板型 [0]：第 1 拍低，第 2 拍起全高
+      moras[0].pitch = "L";
+      for (let i = 1; i < moras.length; i++) moras[i].pitch = "H";
+    } else if (firstDrop === 0) {
+      // 頭高型 [1]：第 1 拍高，第 2 拍起全低
+      moras[0].pitch = "H";
+      for (let i = 1; i < moras.length; i++) moras[i].pitch = "L";
+    } else {
+      // 中高／尾高型 [k]：第 1 拍低，第 2 ~ k 拍高，k+1 拍起低
+      moras[0].pitch = "L";
+      for (let i = 1; i <= firstDrop; i++) moras[i].pitch = "H";
+      for (let i = firstDrop + 1; i < moras.length; i++) moras[i].pitch = "L";
+    }
+
+    return {
+      moras,
+      accentNumber: firstDrop === -1 ? 0 : firstDrop + 1
+    };
+  }
+
+  // ==================== 狀態管理 ====================
+  const state = {
+    allQuestions: [...(window.JLPT_QUESTIONS || [])],
+    filteredQuestions: [],
+    currentIndex: 0,
+    levelFilter: "ALL",
+    catFilter: "ALL",
+    displayMode: "blind", // 'blind' | 'pitch-only' | 'karaoke'
+    showGrammarHint: false,
+    peekFirstChunk: false,
+    revealedCurrent: false,
+    peekedChunks: new Set(),
+    parsedChunks: [],
+    flatMoras: [],
+    streak: 0,
+    completedCurrent: false,
+
+    // 語音辨識與錄音
+    isListening: false,
+    recognition: null,
+    mediaRecorder: null,
+    recordedChunks: [],
+    lastAudioBlob: null,
+    lastRawTranscript: "",
+    userAudioUrl: null,
+    userAudioEl: null,
+    liveCoach: null,
+
+    // TTS 卡拉OK滾動
+    isPlayingKaraoke: false,
+    karaokeRafId: null,
+    countInTimer: null,
+    voices: [],
+    audioCtx: null
+  };
+
+  // ==================== DOM 參照 ====================
+  const els = {
+    levelFilters: document.getElementById("levelFilters"),
+    categoryFilters: document.getElementById("categoryFilters"),
+    questionBadges: document.getElementById("questionBadges"),
+    streakBadge: document.getElementById("streakBadge"),
+    questionCounter: document.getElementById("questionCounter"),
+    chinesePrompt: document.getElementById("chinesePrompt"),
+    situationNote: document.getElementById("situationNote"),
+    modeTabs: document.querySelectorAll(".mode-tab"),
+    btnGrammarHint: document.getElementById("btnGrammarHint"),
+    btnPeekFirst: document.getElementById("btnPeekFirst"),
+    btnRevealAnswer: document.getElementById("btnRevealAnswer"),
+    grammarHintDrawer: document.getElementById("grammarHintDrawer"),
+    hintGrammarText: document.getElementById("hintGrammarText"),
+    hintAccentText: document.getElementById("hintAccentText"),
+    countInBanner: document.getElementById("countInBanner"),
+    karaokeTrack: document.getElementById("karaokeTrack"),
+    micIndicator: document.getElementById("micIndicator"),
+    micStatusText: document.getElementById("micStatusText"),
+    accuracyScore: document.getElementById("accuracyScore"),
+    liveTranscript: document.getElementById("liveTranscript"),
+    diagnosticTip: document.getElementById("diagnosticTip"),
+    manualInputRow: document.getElementById("manualInputRow"),
+    manualJapaneseInput: document.getElementById("manualJapaneseInput"),
+    btnPrev: document.getElementById("btnPrev"),
+    btnNext: document.getElementById("btnNext"),
+    btnSpeak: document.getElementById("btnSpeak"),
+    btnSpeakLabel: document.getElementById("btnSpeakLabel"),
+    btnPlayKaraoke: document.getElementById("btnPlayKaraoke"),
+    btnPlayLabel: document.getElementById("btnPlayLabel"),
+    btnReplayUser: document.getElementById("btnReplayUser"),
+    btnCompareAB: document.getElementById("btnCompareAB"),
+    speedSelect: document.getElementById("speedSelect"),
+    voiceSelect: document.getElementById("voiceSelect"),
+    chkCountIn: document.getElementById("chkCountIn"),
+    btnToggleManual: document.getElementById("btnToggleManual"),
+    btnShuffle: document.getElementById("btnShuffle"),
+    btnAddCustom: document.getElementById("btnAddCustom"),
+    analysisCard: document.getElementById("analysisCard"),
+    pitchNotationSummary: document.getElementById("pitchNotationSummary"),
+    ansFullKanji: document.getElementById("ansFullKanji"),
+    ansBreakdown: document.getElementById("ansBreakdown"),
+    ansTrap: document.getElementById("ansTrap"),
+    customModal: document.getElementById("customModal"),
+    btnCloseModal: document.getElementById("btnCloseModal"),
+    btnSaveCustom: document.getElementById("btnSaveCustom"),
+    customZh: document.getElementById("customZh"),
+    customLevel: document.getElementById("customLevel"),
+    customCat: document.getElementById("customCat"),
+    customSurface: document.getElementById("customSurface"),
+    customReading: document.getElementById("customReading"),
+    customHint: document.getElementById("customHint"),
+    // Gemini UI
+    btnGeminiSettings: document.getElementById("btnGeminiSettings"),
+    apiKeyStatusDot: document.getElementById("apiKeyStatusDot"),
+    btnToggleLivePanel: document.getElementById("btnToggleLivePanel"),
+    btnGeminiGrade: document.getElementById("btnGeminiGrade"),
+    btnGeminiGenerate: document.getElementById("btnGeminiGenerate"),
+    geminiGradeCard: document.getElementById("geminiGradeCard"),
+    geminiGradeContent: document.getElementById("geminiGradeContent"),
+    btnCloseGradeCard: document.getElementById("btnCloseGradeCard"),
+    geminiLivePanel: document.getElementById("geminiLivePanel"),
+    liveConnBadge: document.getElementById("liveConnBadge"),
+    btnLiveConnect: document.getElementById("btnLiveConnect"),
+    btnLiveSyncQ: document.getElementById("btnLiveSyncQ"),
+    btnCloseLivePanel: document.getElementById("btnCloseLivePanel"),
+    liveTranscriptLog: document.getElementById("liveTranscriptLog"),
+    liveTextInput: document.getElementById("liveTextInput"),
+    btnLiveSendText: document.getElementById("btnLiveSendText"),
+    geminiSettingsModal: document.getElementById("geminiSettingsModal"),
+    btnCloseGeminiModal: document.getElementById("btnCloseGeminiModal"),
+    geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
+    geminiRestModelInput: document.getElementById("geminiRestModelInput"),
+    geminiLiveModelInput: document.getElementById("geminiLiveModelInput"),
+    geminiTopicPromptInput: document.getElementById("geminiTopicPromptInput"),
+    btnClearGeminiKey: document.getElementById("btnClearGeminiKey"),
+    btnSaveGeminiSettings: document.getElementById("btnSaveGeminiSettings")
+  };
+
+  // ==================== 音效合成器 (節拍器 & 過關音效) ====================
+  function ensureAudioCtx() {
+    if (!state.audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) state.audioCtx = new Ctx();
+    }
+    if (state.audioCtx && state.audioCtx.state === "suspended") {
+      state.audioCtx.resume();
+    }
+    return state.audioCtx;
+  }
+
+  function playMetronomeClick(isGoBeat) {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(isGoBeat ? 880 : 587.33, ctx.currentTime);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.1);
+  }
+
+  function playSuccessChime() {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + idx * 0.07;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.12, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
+  // ==================== 題庫篩選與載入 ====================
+  function applyFilters() {
+    state.filteredQuestions = state.allQuestions.filter((q) => {
+      const matchLevel = state.levelFilter === "ALL" || q.level === state.levelFilter;
+      const matchCat = state.catFilter === "ALL" || q.category === state.catFilter;
+      return matchLevel && matchCat;
+    });
+
+    if (state.filteredQuestions.length === 0) {
+      state.filteredQuestions = [...state.allQuestions];
+    }
+    state.currentIndex = 0;
+    loadCurrentQuestion();
+  }
+
+  function getCurrentQuestion() {
+    return state.filteredQuestions[state.currentIndex];
+  }
+
+  function loadCurrentQuestion() {
+    stopKaraokePlayback();
+    stopListening();
+
+    const q = getCurrentQuestion();
+    if (!q) return;
+
+    state.peekFirstChunk = false;
+    state.revealedCurrent = false;
+    state.peekedChunks.clear();
+    state.showGrammarHint = false;
+    state.completedCurrent = false;
+    els.btnGrammarHint.classList.remove("active");
+    els.btnPeekFirst.classList.remove("active");
+    els.btnRevealAnswer.classList.remove("active");
+    els.btnRevealAnswer.innerHTML = '👁️ 公布解答 <kbd>A</kbd>';
+    els.grammarHintDrawer.classList.add("hidden");
+    els.diagnosticTip.classList.add("hidden");
+    els.manualJapaneseInput.value = "";
+    els.accuracyScore.textContent = "--%";
+    els.liveTranscript.textContent = "（點擊「🎙️ 開口說」看著中文直接講日文，講對的卡拉OK字塊會即時亮燈！）";
+    els.liveTranscript.classList.add("placeholder");
+
+    // 清除上一題錄音與 AI 批改卡
+    if (state.userAudioUrl) {
+      URL.revokeObjectURL(state.userAudioUrl);
+      state.userAudioUrl = null;
+    }
+    state.lastAudioBlob = null;
+    state.lastRawTranscript = "";
+    els.btnReplayUser.disabled = true;
+    els.btnCompareAB.disabled = true;
+    els.geminiGradeCard.classList.add("hidden");
+
+    // 更新標籤與題目
+    els.questionBadges.innerHTML = `
+      <span class="badge badge-level">${q.level}</span>
+      <span class="badge badge-cat">${q.categoryLabel}</span>
+      <span class="badge badge-target">${q.targetBadge || ""}</span>
+    `;
+    els.questionCounter.textContent = `${state.currentIndex + 1} / ${state.filteredQuestions.length}`;
+    els.chinesePrompt.textContent = q.zh;
+    els.situationNote.textContent = q.situation || "";
+
+    els.hintGrammarText.textContent = q.grammarHint || "注意動詞時態與助詞接續。";
+    els.hintAccentText.textContent = q.accentHint || "注意第一、二拍高低必定不同，重音核(↘)後維持低音。";
+
+    // 解析每一詞塊與拍數
+    state.parsedChunks = [];
+    state.flatMoras = [];
+    const notationParts = [];
+
+    q.chunks.forEach((ch, cIdx) => {
+      const parsed = parseReadingToMoras(ch.reading);
+      const chunkObj = {
+        chunkIndex: cIdx,
+        surface: ch.surface,
+        reading: ch.reading,
+        accentNumber: parsed.accentNumber,
+        moras: parsed.moras
+      };
+      parsed.moras.forEach((m) => {
+        m.chunkIndex = cIdx;
+        m.globalIndex = state.flatMoras.length;
+        state.flatMoras.push(m);
+      });
+      state.parsedChunks.push(chunkObj);
+      notationParts.push(`${ch.reading} [${parsed.accentNumber}]`);
+    });
+
+    // 更新底部解析卡內容
+    els.pitchNotationSummary.textContent = notationParts.join(" ｜ ");
+    els.ansFullKanji.textContent = q.chunks.map((c) => c.surface).join("");
+    els.ansBreakdown.textContent = q.breakdown || q.grammarHint || "";
+    els.ansTrap.textContent = q.trap || "留意助詞與長短音拍數。";
+
+    updateAnalysisVisibility();
+    renderKaraokeTrack();
+  }
+
+  function updateAnalysisVisibility() {
+    if (state.displayMode === "karaoke" || state.completedCurrent || state.revealedCurrent) {
+      els.analysisCard.classList.remove("hidden");
+    } else {
+      els.analysisCard.classList.add("hidden");
+    }
+  }
+
+  // ==================== 繪製 DAM/JOYSOUND 風格重音＆卡拉OK字幕軌 ====================
+  function renderKaraokeTrack() {
+    els.karaokeTrack.innerHTML = "";
+
+    state.parsedChunks.forEach((chunk) => {
+      const isChunkPeeked =
+        state.revealedCurrent ||
+        state.peekedChunks.has(chunk.chunkIndex) ||
+        (chunk.chunkIndex === 0 && state.peekFirstChunk);
+      const allMorasHit = chunk.moras.every((m) => m.spokenHit);
+
+      const chunkEl = document.createElement("div");
+      chunkEl.className = "karaoke-chunk";
+      chunkEl.dataset.chunkIndex = chunk.chunkIndex;
+      chunkEl.title = "點擊此詞塊可單獨偷看／隱藏提示";
+
+      const hideKanji =
+        state.displayMode !== "karaoke" && !isChunkPeeked && !allMorasHit;
+      if (hideKanji) {
+        chunkEl.classList.add("mask-kanji");
+      }
+
+      // 點擊單一詞塊可切換偷看該詞塊
+      chunkEl.addEventListener("click", () => {
+        if (state.peekedChunks.has(chunk.chunkIndex)) {
+          state.peekedChunks.delete(chunk.chunkIndex);
+        } else {
+          state.peekedChunks.add(chunk.chunkIndex);
+        }
+        renderKaraokeTrack();
+      });
+
+      const moraRow = document.createElement("div");
+      moraRow.className = "mora-row";
+
+      chunk.moras.forEach((mora, mIdx) => {
+        const cell = document.createElement("div");
+        cell.className = "mora-cell";
+        cell.dataset.globalIndex = mora.globalIndex;
+
+        const isRevealed =
+          state.displayMode === "karaoke" || isChunkPeeked || mora.spokenHit;
+        const showPitch =
+          state.displayMode === "karaoke" ||
+          state.displayMode === "pitch-only" ||
+          isChunkPeeked ||
+          mora.spokenHit;
+
+        if (!showPitch) cell.classList.add("blind-hidden");
+        if (!isRevealed) cell.classList.add("mask-text");
+        if (mora.spokenHit) cell.classList.add("spoken-hit");
+
+        // 高低音程軌道 (Pitch Lane)
+        const lane = document.createElement("div");
+        lane.className = "pitch-lane";
+
+        const bar = document.createElement("div");
+        bar.className = `pitch-bar ${mora.pitch === "H" ? "high" : "low"}`;
+        lane.appendChild(bar);
+
+        const nextMora = chunk.moras[mIdx + 1];
+        if (mora.dropAfter) {
+          const dropStep = document.createElement("div");
+          dropStep.className = "pitch-step drop-kernel";
+          lane.appendChild(dropStep);
+
+          const arrow = document.createElement("span");
+          arrow.className = "kernel-arrow";
+          arrow.textContent = "↘";
+          lane.appendChild(arrow);
+        } else if (nextMora && nextMora.pitch !== mora.pitch) {
+          const step = document.createElement("div");
+          step.className = "pitch-step";
+          lane.appendChild(step);
+        }
+
+        // 卡拉OK假名方塊
+        const box = document.createElement("div");
+        box.className = "mora-box";
+        const span = document.createElement("span");
+        span.className = "mora-text";
+        span.textContent = mora.text;
+        box.appendChild(span);
+
+        cell.appendChild(lane);
+        cell.appendChild(box);
+        moraRow.appendChild(cell);
+      });
+
+      const kanjiSub = document.createElement("div");
+      kanjiSub.className = "chunk-kanji";
+      kanjiSub.textContent = chunk.surface;
+
+      chunkEl.appendChild(moraRow);
+      chunkEl.appendChild(kanjiSub);
+      els.karaokeTrack.appendChild(chunkEl);
+    });
+  }
+
+  // ==================== 卡拉OK TTS 領唱與滾動高亮 ====================
+  function populateVoices() {
+    if (!("speechSynthesis" in window)) return;
+    const all = window.speechSynthesis.getVoices();
+    const jaVoices = all.filter((v) => v.lang && v.lang.toLowerCase().startsWith("ja"));
+    state.voices = jaVoices;
+
+    const prevVal = els.voiceSelect.value;
+    els.voiceSelect.innerHTML = '<option value="">自動選擇最佳日文語音</option>';
+    jaVoices.forEach((v, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = `${v.name} (${v.lang})`;
+      els.voiceSelect.appendChild(opt);
+    });
+    if (prevVal && jaVoices[Number(prevVal)]) {
+      els.voiceSelect.value = prevVal;
+    }
+  }
+
+  function pickBestJapaneseVoice() {
+    if (els.voiceSelect.value !== "" && state.voices[Number(els.voiceSelect.value)]) {
+      return state.voices[Number(els.voiceSelect.value)];
+    }
+    // 優先挑選自然神經語音 (Microsoft Nanami / Keita / Google 日本語 / Kyoko)
+    const preferred = ["Nanami", "Keita", "Google 日本語", "Natural", "Haruka", "Kyoko"];
+    for (const key of preferred) {
+      const found = state.voices.find((v) => v.name.includes(key));
+      if (found) return found;
+    }
+    return state.voices[0] || null;
+  }
+
+  function clearKaraokeSingingClasses() {
+    document.querySelectorAll(".mora-cell.singing, .mora-cell.sung").forEach((el) => {
+      el.classList.remove("singing", "sung");
+    });
+    document.querySelectorAll(".karaoke-chunk.chunk-active").forEach((el) => {
+      el.classList.remove("chunk-active");
+    });
+  }
+
+  function stopKaraokePlayback() {
+    if (state.countInTimer) {
+      clearInterval(state.countInTimer);
+      state.countInTimer = null;
+    }
+    if (state.karaokeRafId) {
+      cancelAnimationFrame(state.karaokeRafId);
+      state.karaokeRafId = null;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    els.countInBanner.classList.add("hidden");
+    els.karaokeTrack.classList.remove("karaoke-playing");
+    state.isPlayingKaraoke = false;
+    els.btnPlayLabel.textContent = "卡拉OK領唱跟讀";
+    clearKaraokeSingingClasses();
+  }
+
+  function startKaraokePlayback(withCountIn) {
+    if (state.isPlayingKaraoke) {
+      stopKaraokePlayback();
+      return;
+    }
+    stopListening();
+
+    // 若使用者處於盲說模式按下卡拉OK跟唱，暫時揭曉軌道方便邊看邊跟唱
+    const q = getCurrentQuestion();
+    if (!q) return;
+
+    state.isPlayingKaraoke = true;
+    els.karaokeTrack.classList.add("karaoke-playing");
+    els.btnPlayLabel.textContent = "⏹ 停止領唱";
+
+    const useCountIn = withCountIn && els.chkCountIn.checked;
+    const rate = parseFloat(els.speedSelect.value) || 0.85;
+
+    if (useCountIn) {
+      let beat = 3;
+      const beatIntervalMs = Math.round(560 / rate);
+      els.countInBanner.textContent = `🥁 預備跟唱... ${beat}`;
+      els.countInBanner.classList.remove("hidden");
+      playMetronomeClick(false);
+
+      state.countInTimer = setInterval(() => {
+        beat--;
+        if (beat > 0) {
+          els.countInBanner.textContent = `🥁 預備跟唱... ${beat}`;
+          playMetronomeClick(false);
+        } else {
+          clearInterval(state.countInTimer);
+          state.countInTimer = null;
+          els.countInBanner.textContent = "🎤 請同步開口跟唱！";
+          playMetronomeClick(true);
+          speakWithKaraokeWipe(q, rate);
+        }
+      }, beatIntervalMs);
+    } else {
+      speakWithKaraokeWipe(q, rate);
+    }
+  }
+
+  function speakWithKaraokeWipe(q, rate) {
+    if (!("speechSynthesis" in window)) {
+      alert("您的瀏覽器不支援 Web Speech TTS 語音合成，請使用 Chrome 或 Edge。");
+      stopKaraokePlayback();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const fullText = q.chunks.map((c) => c.surface).join("、");
+    // 用無頓號自然句發音，但保留自然語流
+    const naturalSentence = q.chunks.map((c) => c.surface).join("");
+    const utter = new SpeechSynthesisUtterance(naturalSentence);
+    utter.lang = "ja-JP";
+    utter.rate = rate;
+
+    const voice = pickBestJapaneseVoice();
+    if (voice) utter.voice = voice;
+
+    const moraCells = Array.from(els.karaokeTrack.querySelectorAll(".mora-cell"));
+    const totalMoras = moraCells.length;
+
+    // 預估每拍時間（日文母語 1.0x 約 125~135ms/拍，加上句尾餘韻）
+    const msPerMora = 138 / rate;
+    const totalEstimatedMs = Math.max(800, totalMoras * msPerMora);
+
+    let startTime = null;
+    let speechEnded = false;
+
+    function stepFrame(now) {
+      if (!state.isPlayingKaraoke || speechEnded) return;
+      if (!startTime) startTime = now;
+      const elapsed = now - startTime;
+      const progress = Math.min(0.99, elapsed / totalEstimatedMs);
+      const activeIdx = Math.min(totalMoras - 1, Math.floor(progress * totalMoras));
+
+      moraCells.forEach((cell, idx) => {
+        // 跟唱滾動時，讓正在唱的拍子就算在盲說模式也能亮起字與重音！
+        if (idx < activeIdx) {
+          cell.classList.remove("singing");
+          cell.classList.add("sung");
+        } else if (idx === activeIdx) {
+          cell.classList.add("singing");
+          cell.classList.remove("sung");
+        } else {
+          cell.classList.remove("singing", "sung");
+        }
+      });
+
+      const activeChunkIdx = state.flatMoras[activeIdx]?.chunkIndex;
+      document.querySelectorAll(".karaoke-chunk").forEach((chEl) => {
+        chEl.classList.toggle(
+          "chunk-active",
+          Number(chEl.dataset.chunkIndex) === activeChunkIdx
+        );
+      });
+
+      state.karaokeRafId = requestAnimationFrame(stepFrame);
+    }
+
+    utter.onstart = () => {
+      startTime = performance.now();
+      state.karaokeRafId = requestAnimationFrame(stepFrame);
+    };
+
+    utter.onend = () => {
+      speechEnded = true;
+      moraCells.forEach((c) => {
+        c.classList.remove("singing");
+        c.classList.add("sung");
+      });
+      setTimeout(() => {
+        if (state.isPlayingKaraoke) {
+          stopKaraokePlayback();
+        }
+      }, 450);
+    };
+
+    utter.onerror = () => {
+      speechEnded = true;
+      stopKaraokePlayback();
+    };
+
+    window.speechSynthesis.speak(utter);
+    // 保險機制：部分瀏覽器 onstart 延遲時直接啟動動畫計時
+    setTimeout(() => {
+      if (state.isPlayingKaraoke && !startTime && !speechEnded) {
+        startTime = performance.now();
+        state.karaokeRafId = requestAnimationFrame(stepFrame);
+      }
+    }, 180);
+  }
+
+  // ==================== 口語輸入 (SpeechRecognition + MediaRecorder) ====================
+  function normalizeJapaneseToHira(rawText, q) {
+    let text = rawText
+      .replace(/[、。！？!?.,\s「」『』（）()・]/g, "")
+      .replace(/2/g, "二")
+      .replace(/２/g, "二");
+
+    // 1. 先將題目詞塊 surface (漢字+送假名) 轉為對應無重音核平假名
+    const replacements = [];
+    q.chunks.forEach((ch) => {
+      const cleanRead = kataToHira(ch.reading.replace(/[＼\\／'/]/g, ""));
+      replacements.push([ch.surface, cleanRead]);
+    });
+
+    // 2. 加入題目額外允許的同音/異體漢字映射
+    if (q.acceptedKanjiMap) {
+      Object.entries(q.acceptedKanjiMap).forEach(([k, v]) => {
+        replacements.push([k, kataToHira(v.replace(/[＼\\／'/]/g, ""))]);
+      });
+    }
+
+    // 依長度由長到短替換，避免短詞先切碎長詞
+    replacements.sort((a, b) => b[0].length - a[0].length);
+    for (const [kanji, hira] of replacements) {
+      if (kanji && text.includes(kanji)) {
+        text = text.split(kanji).join(hira);
+      }
+    }
+
+    return kataToHira(text);
+  }
+
+  // 將平假名字串拆成拍 (Mora) 陣列，供序列對齊
+  function splitHiraToMoraStrings(hiraStr) {
+    const res = [];
+    for (let i = 0; i < hiraStr.length; i++) {
+      const ch = hiraStr[i];
+      if (SMALL_KANA.has(ch) && res.length > 0) {
+        res[res.length - 1] += ch;
+      } else {
+        res.push(ch);
+      }
+    }
+    return res;
+  }
+
+  // 使用 LCS 動態規劃對齊使用者說出的拍子與目標卡拉OK拍子
+  function alignSpokenMoras(spokenMoraList, targetMoras) {
+    const m = spokenMoraList.length;
+    const n = targetMoras.length;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const isSame =
+          spokenMoraList[i - 1] === targetMoras[j - 1].hira ||
+          (spokenMoraList[i - 1] === "わ" && targetMoras[j - 1].hira === "は") ||
+          (spokenMoraList[i - 1] === "お" && targetMoras[j - 1].hira === "を") ||
+          (spokenMoraList[i - 1] === "え" && targetMoras[j - 1].hira === "へ");
+        if (isSame) {
+          dp[i][j] = dp[i - 1][j - 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+        }
+      }
+    }
+
+    // 回溯找出命中的目標拍索引
+    const matchedTargetIndices = new Set();
+    let i = m;
+    let j = n;
+    while (i > 0 && j > 0) {
+      const isSame =
+        spokenMoraList[i - 1] === targetMoras[j - 1].hira ||
+        (spokenMoraList[i - 1] === "わ" && targetMoras[j - 1].hira === "は") ||
+        (spokenMoraList[i - 1] === "お" && targetMoras[j - 1].hira === "を") ||
+        (spokenMoraList[i - 1] === "え" && targetMoras[j - 1].hira === "へ");
+      if (isSame && dp[i][j] === dp[i - 1][j - 1] + 1) {
+        matchedTargetIndices.add(j - 1);
+        i--;
+        j--;
+      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+        i--;
+      } else {
+        j--;
+      }
+    }
+    return matchedTargetIndices;
+  }
+
+  // 智慧文法與接續錯誤診斷
+  function diagnoseCommonTraps(rawTranscript, normalizedHira, accuracy) {
+    const tips = [];
+    if (normalizedHira.includes("あついのうちに")) {
+      tips.push("⚠️ 抓到接續陷阱：い形容詞「熱い」直接加「うちに」，不能加「の」喔！");
+    }
+    if (normalizedHira.includes("ばかりのに")) {
+      tips.push("⚠️ 抓到接續陷阱：「～たばかり」後面加「のに」中間必須有「な」➔「ばかりなのに」！");
+    }
+    if (normalizedHira.includes("しざるを")) {
+      tips.push("⚠️ 抓到 N2 動詞變化陷阱：「する」接「ざるを得ない」必須變成「せざるを得ません」！");
+    }
+    if (normalizedHira.includes("ささせて")) {
+      tips.push("⚠️ 小心「さ入れ言葉」：サ變動詞使役是「説明させて」，多講了一個「さ」喔！");
+    }
+    if (normalizedHira.includes("おおあめなにも") || normalizedHira.includes("おおあめのにも")) {
+      tips.push("⚠️ 抓到接續陷阱：名詞接「にもかかわらず」直接接，不加「な」或「の」！");
+    }
+    if (normalizedHira.includes("おかえりになられ")) {
+      tips.push("⚠️ 小心雙重敬語：「お帰りになる」已經是尊敬語，不必再加「られる」！");
+    }
+
+    if (tips.length > 0) {
+      els.diagnosticTip.textContent = tips[0];
+      els.diagnosticTip.className = "diagnostic-tip warn";
+      els.diagnosticTip.classList.remove("hidden");
+      return;
+    }
+
+    if (accuracy >= 90) {
+      els.diagnosticTip.textContent =
+        "🎉 完美命中！句型接續與動詞變化完全正確！點「⚖️ AB重音比對」檢查高低音是否也跟藍色音軌一致吧！";
+      els.diagnosticTip.className = "diagnostic-tip perfect";
+      els.diagnosticTip.classList.remove("hidden");
+    } else if (accuracy >= 55) {
+      const missed = state.flatMoras
+        .filter((m) => !m.spokenHit)
+        .map((m) => m.text)
+        .join("");
+      els.diagnosticTip.textContent = `💡 已經講出主幹了！還有少數拍子未命中（留意變化或助詞：${missed.slice(0, 12)}${missed.length > 12 ? "..." : ""}），可開「💡 文法提示」或點詞塊偷看！`;
+      els.diagnosticTip.className = "diagnostic-tip";
+      els.diagnosticTip.classList.remove("hidden");
+    } else {
+      els.diagnosticTip.classList.add("hidden");
+    }
+  }
+
+  function evaluateTranscript(rawText) {
+    const q = getCurrentQuestion();
+    if (!q || !rawText.trim()) return;
+
+    state.lastRawTranscript = rawText.trim();
+    els.liveTranscript.textContent = rawText;
+    els.liveTranscript.classList.remove("placeholder");
+
+    const normHira = normalizeJapaneseToHira(rawText, q);
+    const spokenMoras = splitHiraToMoraStrings(normHira);
+    const hitIndices = alignSpokenMoras(spokenMoras, state.flatMoras);
+
+    state.flatMoras.forEach((m, idx) => {
+      // 保留本題已命中的字塊（像卡拉OK唱過去亮燈）
+      if (hitIndices.has(idx)) {
+        m.spokenHit = true;
+      }
+    });
+
+    const totalHits = state.flatMoras.filter((m) => m.spokenHit).length;
+    const accuracy = Math.round((totalHits / Math.max(1, state.flatMoras.length)) * 100);
+    els.accuracyScore.textContent = `${accuracy}%`;
+
+    renderKaraokeTrack();
+    diagnoseCommonTraps(rawText, normHira, accuracy);
+
+    if (accuracy >= 88 && !state.completedCurrent) {
+      state.completedCurrent = true;
+      state.streak++;
+      els.streakBadge.textContent = `🔥 連續完成 ${state.streak} 題`;
+      playSuccessChime();
+      updateAnalysisVisibility();
+    }
+  }
+
+  async function startAudioRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.recordedChunks = [];
+      const recorder = new MediaRecorder(stream);
+      state.mediaRecorder = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (state.recordedChunks.length > 0) {
+          if (state.userAudioUrl) URL.revokeObjectURL(state.userAudioUrl);
+          const blob = new Blob(state.recordedChunks, { type: "audio/webm" });
+          state.lastAudioBlob = blob;
+          state.userAudioUrl = URL.createObjectURL(blob);
+          els.btnReplayUser.disabled = false;
+          els.btnCompareAB.disabled = false;
+        }
+      };
+
+      recorder.start();
+    } catch (_) {
+      // 若無麥克風權限，由 SpeechRecognition onerror 統一提示
+    }
+  }
+
+  function toggleListening() {
+    if (state.isListening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  }
+
+  function startListening() {
+    stopKaraokePlayback();
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      els.manualInputRow.classList.remove("hidden");
+      els.manualJapaneseInput.focus();
+      els.micStatusText.textContent = "⚠️ 此瀏覽器不支援即時日文語音辨識，請改用 Chrome / Edge 或下方鍵盤輸入";
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = "ja-JP";
+    rec.interimResults = true;
+    rec.continuous = true;
+    state.recognition = rec;
+    state.isListening = true;
+
+    els.btnSpeak.classList.add("recording");
+    els.btnSpeakLabel.textContent = "⏹ 說完了 (停止錄音)";
+    els.micIndicator.classList.add("listening");
+    els.micStatusText.textContent = "🔴 正在聆聽日文口說並錄音中... 請直接看著中文說日文！";
+
+    startAudioRecording();
+
+    rec.onresult = (event) => {
+      let combined = "";
+      for (let i = 0; i < event.results.length; i++) {
+        combined += event.results[i][0].transcript;
+      }
+      evaluateTranscript(combined);
+    };
+
+    rec.onerror = (event) => {
+      if (event.error === "not-allowed") {
+        els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請在瀏覽器網址列允許麥克風，或使用下方鍵盤輸入";
+        els.manualInputRow.classList.remove("hidden");
+      } else if (event.error !== "aborted" && event.error !== "no-speech") {
+        els.micStatusText.textContent = `語音提示：${event.error}（可再點一次開口說重試）`;
+      }
+    };
+
+    rec.onend = () => {
+      if (state.isListening) {
+        stopListening();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      stopListening();
+    }
+  }
+
+  function stopListening() {
+    state.isListening = false;
+    els.btnSpeak.classList.remove("recording");
+    els.btnSpeakLabel.textContent = "開口說 (口語輸入)";
+    els.micIndicator.classList.remove("listening");
+    els.micStatusText.textContent = "點擊「🎙️ 開口說」重試，或點「⚖️ AB重音比對」聽自己的重音";
+
+    if (state.recognition) {
+      try {
+        state.recognition.stop();
+      } catch (_) {}
+      state.recognition = null;
+    }
+
+    if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
+      try {
+        state.mediaRecorder.stop();
+      } catch (_) {}
+    }
+  }
+
+  function playUserRecording(onEndedCallback) {
+    if (!state.userAudioUrl) return;
+    stopKaraokePlayback();
+    if (state.userAudioEl) {
+      state.userAudioEl.pause();
+    }
+    const audio = new Audio(state.userAudioUrl);
+    state.userAudioEl = audio;
+    els.micStatusText.textContent = "👂 正在回放你剛剛說的日文錄音...";
+    audio.onended = () => {
+      els.micStatusText.textContent = "錄音回放完畢";
+      if (typeof onEndedCallback === "function") onEndedCallback();
+    };
+    audio.play();
+  }
+
+  function compareAB() {
+    if (!state.userAudioUrl) return;
+    playUserRecording(() => {
+      els.micStatusText.textContent = "🎶 接著播放標準日文重音軌，請注意高低起伏差異！";
+      setTimeout(() => {
+        startKaraokePlayback(false);
+      }, 300);
+    });
+  }
+
+  // ==================== 事件綁定 ====================
+  function bindEvents() {
+    // 級別篩選
+    els.levelFilters.addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      els.levelFilters.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      state.levelFilter = btn.dataset.level;
+      applyFilters();
+    });
+
+    // 特訓主題篩選
+    els.categoryFilters.addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      els.categoryFilters.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      state.catFilter = btn.dataset.cat;
+      applyFilters();
+    });
+
+    // 字幕顯示模式切換
+    els.modeTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        els.modeTabs.forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        state.displayMode = tab.dataset.mode;
+        updateAnalysisVisibility();
+        renderKaraokeTrack();
+      });
+    });
+
+    // 提示按鈕
+    els.btnGrammarHint.addEventListener("click", () => {
+      state.showGrammarHint = !state.showGrammarHint;
+      els.btnGrammarHint.classList.toggle("active", state.showGrammarHint);
+      els.grammarHintDrawer.classList.toggle("hidden", !state.showGrammarHint);
+    });
+
+    els.btnPeekFirst.addEventListener("click", () => {
+      state.peekFirstChunk = !state.peekFirstChunk;
+      els.btnPeekFirst.classList.toggle("active", state.peekFirstChunk);
+      renderKaraokeTrack();
+    });
+
+    els.btnRevealAnswer.addEventListener("click", () => {
+      state.revealedCurrent = !state.revealedCurrent;
+      els.btnRevealAnswer.classList.toggle("active", state.revealedCurrent);
+      els.btnRevealAnswer.innerHTML = state.revealedCurrent
+        ? '🙈 隱藏解答 <kbd>A</kbd>'
+        : '👁️ 公布解答 <kbd>A</kbd>';
+      updateAnalysisVisibility();
+      renderKaraokeTrack();
+    });
+
+    // 主控制列
+    els.btnSpeak.addEventListener("click", toggleListening);
+    els.btnPlayKaraoke.addEventListener("click", () => startKaraokePlayback(true));
+    els.btnReplayUser.addEventListener("click", () => playUserRecording(null));
+    els.btnCompareAB.addEventListener("click", compareAB);
+
+    els.btnPrev.addEventListener("click", () => {
+      state.currentIndex =
+        (state.currentIndex - 1 + state.filteredQuestions.length) %
+        state.filteredQuestions.length;
+      loadCurrentQuestion();
+    });
+
+    els.btnNext.addEventListener("click", () => {
+      state.currentIndex = (state.currentIndex + 1) % state.filteredQuestions.length;
+      loadCurrentQuestion();
+    });
+
+    // 輔助鍵盤輸入
+    els.btnToggleManual.addEventListener("click", () => {
+      els.manualInputRow.classList.toggle("hidden");
+      if (!els.manualInputRow.classList.contains("hidden")) {
+        els.manualJapaneseInput.focus();
+      }
+    });
+
+    els.manualJapaneseInput.addEventListener("input", (e) => {
+      // 重算命中以便即時打字測試
+      state.flatMoras.forEach((m) => (m.spokenHit = false));
+      evaluateTranscript(e.target.value);
+    });
+
+    // 隨機洗牌
+    els.btnShuffle.addEventListener("click", () => {
+      for (let i = state.filteredQuestions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.filteredQuestions[i], state.filteredQuestions[j]] = [
+          state.filteredQuestions[j],
+          state.filteredQuestions[i]
+        ];
+      }
+      state.currentIndex = 0;
+      loadCurrentQuestion();
+    });
+
+    // 自訂題目 Modal
+    els.btnAddCustom.addEventListener("click", () => {
+      els.customModal.classList.remove("hidden");
+    });
+    els.btnCloseModal.addEventListener("click", () => {
+      els.customModal.classList.add("hidden");
+    });
+    els.customModal.addEventListener("click", (e) => {
+      if (e.target === els.customModal) els.customModal.classList.add("hidden");
+    });
+
+    els.btnSaveCustom.addEventListener("click", () => {
+      const zh = els.customZh.value.trim();
+      const surfaces = els.customSurface.value.trim().split(/\s+/).filter(Boolean);
+      const readings = els.customReading.value.trim().split(/\s+/).filter(Boolean);
+      if (!zh || readings.length === 0) {
+        alert("請填寫中文題目與平假名重音標記！");
+        return;
+      }
+      const chunks = readings.map((r, idx) => ({
+        surface: surfaces[idx] || r.replace(/[＼\\／'/]/g, ""),
+        reading: r
+      }));
+      const catNames = {
+        grammar: "文法接續",
+        verb: "動詞變化",
+        keigo: "敬語轉換",
+        accent: "重音陷阱"
+      };
+      const newQ = {
+        id: "custom-" + Date.now(),
+        level: els.customLevel.value,
+        category: els.customCat.value,
+        categoryLabel: catNames[els.customCat.value] || "自訂特訓",
+        targetBadge: "自訂口說句",
+        zh,
+        situation: "自訂卡拉OK重音與口說練習句",
+        chunks,
+        grammarHint: els.customHint.value.trim() || "自訂練習句",
+        accentHint: "依照您標記的「＼」位置繪製高低重音軌"
+      };
+      state.allQuestions.unshift(newQ);
+      els.customModal.classList.add("hidden");
+      els.customZh.value = "";
+      els.customSurface.value = "";
+      els.customReading.value = "";
+      els.customHint.value = "";
+      applyFilters();
+    });
+
+    // 全域鍵盤快捷鍵
+    document.addEventListener("keydown", (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!els.customModal.classList.contains("hidden")) return;
+      if (!els.geminiSettingsModal.classList.contains("hidden")) return;
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        startKaraokePlayback(true);
+      } else if (e.code === "Enter") {
+        e.preventDefault();
+        toggleListening();
+      } else if (e.key === "g" || e.key === "G") {
+        e.preventDefault();
+        els.btnGrammarHint.click();
+      } else if (e.key === "h" || e.key === "H") {
+        e.preventDefault();
+        els.btnPeekFirst.click();
+      } else if (e.key === "a" || e.key === "A") {
+        e.preventDefault();
+        els.btnRevealAnswer.click();
+      } else if (e.code === "ArrowRight") {
+        e.preventDefault();
+        els.btnNext.click();
+      } else if (e.code === "ArrowLeft") {
+        e.preventDefault();
+        els.btnPrev.click();
+      }
+    });
+  }
+
+  // ==================== Gemini 整合邏輯 ====================
+  function refreshGeminiKeyStatus() {
+    if (!window.GeminiIntegration) return;
+    const cfg = window.GeminiIntegration.getConfig();
+    const hasKey = Boolean(cfg.apiKey);
+    els.apiKeyStatusDot.classList.toggle("on", hasKey);
+    els.apiKeyStatusDot.classList.toggle("off", !hasKey);
+  }
+
+  function appendLiveLog(role, text) {
+    const div = document.createElement("div");
+    div.className = `live-msg ${role}`;
+    const prefix = role === "user" ? "🧑 你：" : role === "ai" ? "🤖 Gemini 家教：" : "";
+    div.textContent = prefix + text;
+    els.liveTranscriptLog.appendChild(div);
+    els.liveTranscriptLog.scrollTop = els.liveTranscriptLog.scrollHeight;
+  }
+
+  function bindGeminiEvents() {
+    if (!window.GeminiIntegration) return;
+    const GI = window.GeminiIntegration;
+
+    // 1. 設定視窗
+    els.btnGeminiSettings.addEventListener("click", () => {
+      const cfg = GI.getConfig();
+      els.geminiApiKeyInput.value = cfg.apiKey;
+      els.geminiRestModelInput.value = cfg.restModel;
+      els.geminiLiveModelInput.value = cfg.liveModel;
+      els.geminiTopicPromptInput.value = cfg.topicPrompt;
+      els.geminiSettingsModal.classList.remove("hidden");
+    });
+
+    els.btnCloseGeminiModal.addEventListener("click", () => {
+      els.geminiSettingsModal.classList.add("hidden");
+    });
+
+    els.geminiSettingsModal.addEventListener("click", (e) => {
+      if (e.target === els.geminiSettingsModal) {
+        els.geminiSettingsModal.classList.add("hidden");
+      }
+    });
+
+    els.btnSaveGeminiSettings.addEventListener("click", () => {
+      GI.saveConfig({
+        apiKey: els.geminiApiKeyInput.value,
+        restModel: els.geminiRestModelInput.value,
+        liveModel: els.geminiLiveModelInput.value,
+        topicPrompt: els.geminiTopicPromptInput.value
+      });
+      refreshGeminiKeyStatus();
+      els.geminiSettingsModal.classList.add("hidden");
+    });
+
+    els.btnClearGeminiKey.addEventListener("click", () => {
+      GI.clearApiKey();
+      els.geminiApiKeyInput.value = "";
+      refreshGeminiKeyStatus();
+    });
+
+    // 2. 模式 B-1：Gemini 原生聽音重音批改
+    els.btnCloseGradeCard.addEventListener("click", () => {
+      els.geminiGradeCard.classList.add("hidden");
+    });
+
+    els.btnGeminiGrade.addEventListener("click", async () => {
+      const cfg = GI.getConfig();
+      if (!cfg.apiKey) {
+        els.btnGeminiSettings.click();
+        return;
+      }
+      if (!state.lastAudioBlob && !state.lastRawTranscript) {
+        alert("請先點「🎙️ 開口說」錄下你的日文口說（或在下方輸入日文），再讓 Gemini 聽音批改喔！");
+        return;
+      }
+      const q = getCurrentQuestion();
+      if (!q) return;
+
+      els.btnGeminiGrade.disabled = true;
+      els.geminiGradeCard.classList.remove("hidden");
+      els.geminiGradeContent.textContent = "🎧 Gemini 正在仔細聆聽你的錄音並分析重音高低、敬語與文法接續...";
+
+      try {
+        const report = await GI.gradeRecordingWithGemini({
+          question: q,
+          audioBlob: state.lastAudioBlob,
+          transcript: state.lastRawTranscript
+        });
+        els.geminiGradeContent.textContent = report;
+      } catch (err) {
+        els.geminiGradeContent.textContent = `⚠️ 批改失敗：${err.message}`;
+      } finally {
+        els.btnGeminiGrade.disabled = false;
+      }
+    });
+
+    // 3. 模式 B-2：Gemini AI 動態出題
+    els.btnGeminiGenerate.addEventListener("click", async () => {
+      const cfg = GI.getConfig();
+      if (!cfg.apiKey) {
+        els.btnGeminiSettings.click();
+        return;
+      }
+
+      const origText = els.btnGeminiGenerate.textContent;
+      els.btnGeminiGenerate.textContent = "⏳ Gemini 出題中...";
+      els.btnGeminiGenerate.disabled = true;
+
+      try {
+        const newQs = await GI.generateQuestionsWithGemini({
+          level: state.levelFilter,
+          category: state.catFilter,
+          customTopic: cfg.topicPrompt,
+          count: 3
+        });
+        if (newQs.length === 0) {
+          alert("Gemini 未回傳有效題目，請再試一次。");
+        } else {
+          state.allQuestions = [...newQs, ...state.allQuestions];
+          applyFilters();
+          els.diagnosticTip.textContent = `✨ 已加入 ${newQs.length} 題 Gemini 客製化卡拉OK新題目（含東京重音軌），現在可以直接開始盲說挑戰！`;
+          els.diagnosticTip.className = "diagnostic-tip perfect";
+          els.diagnosticTip.classList.remove("hidden");
+        }
+      } catch (err) {
+        alert(`AI 出題失敗：${err.message}`);
+      } finally {
+        els.btnGeminiGenerate.textContent = origText;
+        els.btnGeminiGenerate.disabled = false;
+      }
+    });
+
+    // 4. 模式 A：Gemini Live API 即時雙向語音家教
+    state.liveCoach = new GI.GeminiLiveCoach({
+      onStatus: (status, label) => {
+        els.liveConnBadge.textContent = `● ${label}`;
+        els.liveConnBadge.className = `live-badge ${status}`;
+        const connected = status === "connected";
+        els.btnLiveConnect.textContent = connected ? "⏹ 結束即時通話" : "🎙️ 開始即時通話";
+        els.btnLiveConnect.classList.toggle("active", connected);
+        els.btnLiveSyncQ.disabled = !connected;
+        els.liveTextInput.disabled = !connected;
+        els.btnLiveSendText.disabled = !connected;
+      },
+      onLog: (role, text) => appendLiveLog(role, text),
+      onError: (msg) => appendLiveLog("system", `⚠️ ${msg}`)
+    });
+
+    els.btnToggleLivePanel.addEventListener("click", () => {
+      els.geminiLivePanel.classList.toggle("hidden");
+      if (!els.geminiLivePanel.classList.contains("hidden")) {
+        els.geminiLivePanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+
+    els.btnCloseLivePanel.addEventListener("click", () => {
+      if (state.liveCoach && state.liveCoach.isConnected) {
+        state.liveCoach.disconnect();
+      }
+      els.geminiLivePanel.classList.add("hidden");
+    });
+
+    els.btnLiveConnect.addEventListener("click", async () => {
+      if (state.liveCoach.isConnected) {
+        state.liveCoach.disconnect();
+        return;
+      }
+      const cfg = GI.getConfig();
+      if (!cfg.apiKey) {
+        els.btnGeminiSettings.click();
+        return;
+      }
+      // 避免與瀏覽器內建語音辨識搶麥克風
+      stopListening();
+      stopKaraokePlayback();
+
+      try {
+        await state.liveCoach.connect(getCurrentQuestion());
+      } catch (err) {
+        appendLiveLog("system", `⚠️ 無法連線：${err.message}`);
+      }
+    });
+
+    els.btnLiveSyncQ.addEventListener("click", () => {
+      state.liveCoach.syncQuestion(getCurrentQuestion());
+    });
+
+    const sendLiveText = () => {
+      const txt = els.liveTextInput.value.trim();
+      if (!txt || !state.liveCoach.isConnected) return;
+      state.liveCoach.sendText(txt);
+      els.liveTextInput.value = "";
+    };
+
+    els.btnLiveSendText.addEventListener("click", sendLiveText);
+    els.liveTextInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendLiveText();
+      }
+    });
+
+    refreshGeminiKeyStatus();
+  }
+
+  // ==================== 初始化 ====================
+  if ("speechSynthesis" in window) {
+    populateVoices();
+    window.speechSynthesis.onvoiceschanged = populateVoices;
+  }
+  bindEvents();
+  bindGeminiEvents();
+  applyFilters();
+})();
