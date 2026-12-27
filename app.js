@@ -816,7 +816,8 @@
         stream.getTracks().forEach((t) => t.stop());
         if (state.recordedChunks.length > 0) {
           if (state.userAudioUrl) URL.revokeObjectURL(state.userAudioUrl);
-          const blob = new Blob(state.recordedChunks, { type: "audio/webm" });
+          const mimeType = recorder.mimeType || "audio/webm";
+          const blob = new Blob(state.recordedChunks, { type: mimeType });
           state.lastAudioBlob = blob;
           state.userAudioUrl = URL.createObjectURL(blob);
           els.btnReplayUser.disabled = false;

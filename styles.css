@@ -28,6 +28,7 @@ body {
   min-height: 100vh;
   padding: 20px 16px 48px;
   line-height: 1.5;
+  overflow-x: hidden;
 }
 
 .app-shell {
@@ -1211,8 +1212,10 @@ button {
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 16px;
   width: 100%;
-  max-width: 560px;
-  padding: 22px;
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1247,6 +1250,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .form-group label {
@@ -1263,6 +1267,8 @@ button {
   padding: 9px 11px;
   border-radius: 8px;
   font-size: 0.9rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .modal-actions {
@@ -1281,14 +1287,206 @@ button {
 }
 
 @media (max-width: 680px) {
+  body {
+    padding: 10px 10px 36px;
+  }
+
+  kbd {
+    display: none;
+  }
+
+  .topbar {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .brand {
+    gap: 10px;
+  }
+
+  .brand-icon {
+    width: 40px;
+    height: 40px;
+    font-size: 1.5rem;
+  }
+
+  .brand h1 {
+    font-size: 1.12rem;
+  }
+
+  .brand-actions {
+    margin-left: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .btn-gemini-key,
+  .btn-gemini-live {
+    justify-content: center;
+    padding: 9px 8px;
+    font-size: 0.8rem;
+  }
+
+  .stage-card {
+    padding: 14px 12px;
+    gap: 14px;
+    border-radius: 16px;
+  }
+
+  .prompt-box {
+    padding: 14px 12px;
+  }
+
+  .chinese-prompt {
+    font-size: 1.28rem;
+  }
+
+  .assist-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .mode-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .mode-tab {
+    padding: 8px 4px;
+    font-size: 0.76rem;
+    text-align: center;
+  }
+
+  .mode-tab .sub-hint {
+    display: none;
+  }
+
+  .hint-buttons {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .btn-hint {
+    justify-content: center;
+    padding: 8px 4px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
   .hint-drawer-inner {
     grid-template-columns: 1fr;
   }
-  .chinese-prompt {
-    font-size: 1.32rem;
+
+  .karaoke-viewport {
+    padding: 12px 10px 16px;
   }
-  .mora-cell, .mora-box {
-    min-width: 33px;
-    width: 33px;
+
+  .pitch-legend {
+    justify-content: center;
+    gap: 8px 12px;
+    font-size: 0.72rem;
+    margin-bottom: 10px;
+  }
+
+  .karaoke-track {
+    gap: 14px 10px;
+    min-height: 100px;
+  }
+
+  .karaoke-chunk {
+    padding: 8px 7px 6px;
+  }
+
+  .mora-cell,
+  .mora-box {
+    min-width: 30px;
+    width: 30px;
+  }
+
+  .mora-box {
+    height: 36px;
+    font-size: 1rem;
+  }
+
+  /* Clean mobile control grid */
+  .controls-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .primary-actions {
+    grid-column: 1 / -1;
+    order: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .btn-mic,
+  .btn-karaoke,
+  .btn-gemini-action {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: center;
+    padding: 12px 14px;
+    font-size: 0.92rem;
+  }
+
+  .btn-secondary {
+    width: 100%;
+    justify-content: center;
+    padding: 10px 8px;
+    font-size: 0.82rem;
+  }
+
+  #btnPrev {
+    order: 2;
+    width: 100%;
+  }
+
+  #btnNext {
+    order: 3;
+    width: 100%;
+  }
+
+  .prefs-bar {
+    gap: 10px 14px;
+    font-size: 0.78rem;
+  }
+
+  .form-row {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-card {
+    padding: 16px;
+  }
+
+  .modal-header h3 {
+    font-size: 1rem;
+  }
+
+  .live-panel,
+  .gemini-card,
+  .analysis-card {
+    padding: 14px;
+  }
+
+  .live-header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .btn-live-connect {
+    flex: 1;
+    text-align: center;
   }
 }
