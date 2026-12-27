@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261227c" />
+  <link rel="stylesheet" href="styles.css?v=20261227d" />
 </head>
 <body>
   <div class="app-shell">
@@ -68,40 +68,25 @@
         <h2 class="chinese-prompt" id="chinesePrompt">載入題目中...</h2>
       </section>
 
-      <!-- Primary Speak & Karaoke Read-Aloud Buttons (Moved UP right below prompt!) -->
-      <section class="top-action-bar">
-        <button id="btnSpeak" class="btn-mic" title="快捷鍵 Enter：開始/停止麥克風口說輸入與錄音">
-          <span class="btn-icon">🎙️</span>
-          <span id="btnSpeakLabel">開口說 (口語輸入)</span>
-          <kbd>Enter</kbd>
-        </button>
-
-        <button id="btnPlayKaraoke" class="btn-karaoke" title="快捷鍵 Space：播放標準語音並啟動卡拉OK字幕滾動跟唱">
-          <span class="btn-icon">▶️</span>
-          <span id="btnPlayLabel">卡拉OK領唱跟讀</span>
-          <kbd>Space</kbd>
-        </button>
-      </section>
-
-      <!-- Display Mode Switcher & Grammar Hint -->
-      <section class="assist-toolbar">
-        <div class="mode-tabs" role="tablist" aria-label="字幕顯示模式">
-          <button class="mode-tab active" data-mode="blind" title="只看中文盲說，說過的字貼入空格、錯字標紅！">
-            🙈 盲說挑戰 <span class="sub-hint">(對綠／錯紅)</span>
+      <!-- Primary 2-Row Translucent Action Block -->
+      <section class="top-action-block">
+        <div class="top-action-bar">
+          <button id="btnSpeak" class="btn-mic" title="快捷鍵 Enter：開始/停止麥克風口說輸入與錄音">
+            <span class="btn-icon">🎙️</span>
+            <span id="btnSpeakLabel">口說錄音</span>
+            <kbd>Enter</kbd>
           </button>
-          <button class="mode-tab" data-mode="pitch-only" title="只顯示高低重音線與拍數，不看假名">
-            〰️ 僅看重音軌
-          </button>
-          <button class="mode-tab" data-mode="karaoke" title="完整顯示重音軌＋假名＋漢字，適合跟唱 Shadowing">
-            🎶 卡拉OK全字幕
+
+          <button id="btnPlayKaraoke" class="btn-karaoke" title="快捷鍵 Space：播放標準語音並啟動卡拉OK字幕滾動跟唱">
+            <span class="btn-icon">▶️</span>
+            <span id="btnPlayLabel">領唱跟讀</span>
+            <kbd>Space</kbd>
           </button>
         </div>
 
-        <div class="hint-buttons">
-          <button id="btnGrammarHint" class="btn-hint" title="快捷鍵 G：顯示接續規則、動詞變化或敬語提示">
-            💡 文法／變化提示 <kbd>G</kbd>
-          </button>
-        </div>
+        <button id="btnGrammarHint" class="btn-hint" title="快捷鍵 G：顯示接續規則、動詞變化或敬語提示">
+          💡 文法提示 <kbd>G</kbd>
+        </button>
       </section>
 
       <!-- Collapsible Grammar / Verb / Keigo Hint Drawer -->
@@ -121,17 +106,32 @@
       <!-- Count-in Overlay Banner -->
       <div id="countInBanner" class="count-in-banner hidden">預備... 3</div>
 
-      <!-- DAM / JOYSOUND Style Pitch Bar & Karaoke Mora Track -->
-      <section class="karaoke-viewport" id="karaokeViewport" aria-label="卡拉OK重音與字幕軌道">
-        <div class="pitch-legend">
-          <span class="legend-item"><i class="dot-high"></i> 高音拍</span>
-          <span class="legend-item"><i class="dot-low"></i> 低音拍</span>
-          <span class="legend-item"><i class="drop-mark">↘</i> 重音核下降 (＼)</span>
-          <span class="legend-item"><i class="dot-hit"></i> 口說命中</span>
+      <!-- Tabbed Karaoke Viewport -->
+      <section class="karaoke-tabbed-box">
+        <div class="mode-tabs" role="tablist" aria-label="字幕顯示模式">
+          <button class="mode-tab active" role="tab" aria-selected="true" data-mode="blind" title="只看中文盲說，說過的字貼入空格、錯字標紅！">
+            🙈 盲說挑戰
+          </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="pitch-only" title="只顯示高低重音線與拍數，不看假名">
+            〰️ 重音導唱
+          </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="karaoke" title="完整顯示重音軌＋假名＋漢字，適合跟唱 Shadowing">
+            🎶 完整字幕
+          </button>
         </div>
 
-        <div id="karaokeTrack" class="karaoke-track">
-          <!-- Dynamically populated chunks & mora columns -->
+        <!-- DAM / JOYSOUND Style Pitch Bar & Karaoke Mora Track -->
+        <div class="karaoke-viewport" id="karaokeViewport" aria-label="卡拉OK重音與字幕軌道">
+          <div class="pitch-legend">
+            <span class="legend-item"><i class="dot-high"></i> 高音拍</span>
+            <span class="legend-item"><i class="dot-low"></i> 低音拍</span>
+            <span class="legend-item"><i class="drop-mark">↘</i> 重音核下降 (＼)</span>
+            <span class="legend-item"><i class="dot-hit"></i> 口說命中</span>
+          </div>
+
+          <div id="karaokeTrack" class="karaoke-track">
+            <!-- Dynamically populated chunks & mora columns -->
+          </div>
         </div>
       </section>
 
@@ -360,8 +360,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261227c"></script>
-  <script src="gemini.js?v=20261227c"></script>
-  <script src="app.js?v=20261227c"></script>
+  <script src="questions.js?v=20261227d"></script>
+  <script src="gemini.js?v=20261227d"></script>
+  <script src="app.js?v=20261227d"></script>
 </body>
 </html>

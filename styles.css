@@ -465,75 +465,78 @@ body {
   color: #cbd5e1;
 }
 
-/* Top Primary Action Bar (Speak + Read Aloud right below prompt) */
+/* Top Primary Action Block (2 rows: [Speak | Read-Aloud] + [Grammar Hint]) */
+.top-action-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .top-action-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
-.top-action-bar .btn-mic,
-.top-action-bar .btn-karaoke {
+.top-action-block .btn-hint {
   width: 100%;
   justify-content: center;
-  padding: 12px 14px;
+  padding: 9px 12px;
 }
 
-/* Assist Toolbar */
-.assist-toolbar {
+/* Folder-style Tab Bar attached directly to Karaoke Viewport */
+.karaoke-tabbed-box {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
 }
 
 .mode-tabs {
-  display: flex;
-  background: #0d1320;
-  padding: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  gap: 4px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 0 6px;
+  position: relative;
+  z-index: 2;
 }
 
 .mode-tab {
-  background: transparent;
+  background: rgba(15, 23, 42, 0.55);
   color: var(--text-muted);
-  border: none;
-  padding: 7px 12px;
-  border-radius: 9px;
-  font-size: 0.83rem;
-  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: none;
+  padding: 10px 8px 9px;
+  border-radius: 12px 12px 0 0;
+  font-size: 0.86rem;
+  font-weight: 700;
   cursor: pointer;
-  transition: all 0.16s;
+  transition: all 0.16s ease;
+  text-align: center;
+  position: relative;
 }
 
-.mode-tab .sub-hint {
-  font-size: 0.74rem;
-  opacity: 0.8;
+.mode-tab:hover:not(.active) {
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.65);
 }
 
 .mode-tab.active {
-  background: var(--bg-elevated);
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
-
-.hint-buttons {
-  display: flex;
-  gap: 8px;
+  background: #090d16;
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+  border-top: 2px solid var(--accent-cyan);
+  margin-bottom: -1px;
+  padding-bottom: 10px;
+  box-shadow: 0 -4px 14px rgba(56, 189, 248, 0.12);
 }
 
 .btn-hint {
   background: rgba(251, 191, 36, 0.12);
   color: #fde047;
-  border: 1px solid rgba(251, 191, 36, 0.3);
-  padding: 7px 13px;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  padding: 8px 13px;
   border-radius: 10px;
-  font-size: 0.83rem;
-  font-weight: 600;
+  font-size: 0.86rem;
+  font-weight: 700;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -611,10 +614,12 @@ kbd {
 /* DAM/JOYSOUND Karaoke Pitch & Subtitle Viewport */
 .karaoke-viewport {
   background: #090d16;
-  border: 1px solid rgba(56, 189, 248, 0.22);
-  border-radius: 16px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 14px;
   padding: 16px 18px 22px;
   box-shadow: inset 0 0 32px rgba(0, 0, 0, 0.65);
+  position: relative;
+  z-index: 1;
 }
 
 .pitch-legend {
@@ -1054,49 +1059,54 @@ button {
 }
 
 .btn-mic {
-  background: linear-gradient(135deg, #e11d48, #be123c);
-  color: #fff;
-  border: none;
-  padding: 12px 20px;
-  border-radius: 12px;
-  font-size: 0.95rem;
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38);
-  transition: transform 0.14s, box-shadow 0.14s;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  transition: all 0.16s ease;
 }
 
 .btn-mic:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 24px rgba(225, 29, 72, 0.5);
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(244, 63, 94, 0.7);
 }
 
 .btn-mic.recording {
-  background: linear-gradient(135deg, #f43f5e, #fb923c);
+  background: rgba(244, 63, 94, 0.32);
+  color: #fff;
+  border-color: #fb7185;
   animation: pulseMic 1.2s infinite;
 }
 
 .btn-karaoke {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #fff;
-  border: none;
-  padding: 12px 20px;
-  border-radius: 12px;
-  font-size: 0.95rem;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.32);
-  transition: transform 0.14s;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  transition: all 0.16s ease;
 }
 
 .btn-karaoke:hover {
-  transform: translateY(-1px);
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.7);
 }
 
 .btn-secondary,
@@ -1385,48 +1395,33 @@ button {
     font-size: 1.28rem;
   }
 
-  .assist-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .mode-tabs {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .mode-tab {
-    padding: 8px 4px;
-    font-size: 0.76rem;
-    text-align: center;
-  }
-
-  .mode-tab .sub-hint {
-    display: none;
-  }
-
   .top-action-bar {
+    grid-template-columns: 1fr 1fr;
     gap: 8px;
   }
 
   .top-action-bar .btn-mic,
   .top-action-bar .btn-karaoke {
-    padding: 11px 8px;
+    grid-column: auto;
+    padding: 10px 8px;
     font-size: 0.86rem;
   }
 
-  .hint-buttons {
-    width: 100%;
-    display: flex;
+  .mode-tabs {
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .mode-tab {
+    padding: 9px 4px 8px;
+    font-size: 0.8rem;
   }
 
   .btn-hint {
     width: 100%;
     justify-content: center;
-    padding: 8px 10px;
-    font-size: 0.8rem;
+    padding: 9px 10px;
+    font-size: 0.84rem;
     white-space: nowrap;
   }
 
@@ -1481,8 +1476,6 @@ button {
     width: 100%;
   }
 
-  .btn-mic,
-  .btn-karaoke,
   .btn-gemini-action {
     grid-column: 1 / -1;
     width: 100%;

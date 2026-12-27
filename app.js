@@ -506,7 +506,7 @@
     els.countInBanner.classList.add("hidden");
     els.karaokeTrack.classList.remove("karaoke-playing");
     state.isPlayingKaraoke = false;
-    els.btnPlayLabel.textContent = "卡拉OK領唱跟讀";
+    els.btnPlayLabel.textContent = "領唱跟讀";
     clearKaraokeSingingClasses();
   }
 
@@ -971,7 +971,7 @@
   function stopListening() {
     state.isListening = false;
     els.btnSpeak.classList.remove("recording");
-    els.btnSpeakLabel.textContent = "開口說 (口語輸入)";
+    els.btnSpeakLabel.textContent = "口說錄音";
     els.micIndicator.classList.remove("listening");
     els.micStatusText.textContent = state.lastRawTranscript ? "已完成" : "待命中";
 
@@ -1040,8 +1040,12 @@
     // 字幕顯示模式切換
     els.modeTabs.forEach((tab) => {
       tab.addEventListener("click", () => {
-        els.modeTabs.forEach((t) => t.classList.remove("active"));
+        els.modeTabs.forEach((t) => {
+          t.classList.remove("active");
+          t.setAttribute("aria-selected", "false");
+        });
         tab.classList.add("active");
+        tab.setAttribute("aria-selected", "true");
         state.displayMode = tab.dataset.mode;
         updateAnalysisVisibility();
         renderKaraokeTrack();
