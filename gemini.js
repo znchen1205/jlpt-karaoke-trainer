@@ -11,15 +11,31 @@
     topicPrompt: "jlpt_karaoke_gemini_topic"
   };
 
+  const DEFAULT_REST_MODEL = "gemini-3.5-flash-lite";
+  const DEFAULT_LIVE_MODEL = "gemini-live-1";
+  const DEPRECATED_REST = new Set(["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]);
+  const DEPRECATED_LIVE = new Set([
+    "gemini-2.5-flash-native-audio-preview-12-2025",
+    "gemini-live-2.5-flash-native-audio"
+  ]);
+
   function getConfig() {
+    let restModel = (localStorage.getItem(STORAGE_KEYS.restModel) || "").trim();
+    if (!restModel || DEPRECATED_REST.has(restModel)) {
+      restModel = DEFAULT_REST_MODEL;
+      localStorage.setItem(STORAGE_KEYS.restModel, restModel);
+    }
+
+    let liveModel = (localStorage.getItem(STORAGE_KEYS.liveModel) || "").trim();
+    if (!liveModel || DEPRECATED_LIVE.has(liveModel)) {
+      liveModel = DEFAULT_LIVE_MODEL;
+      localStorage.setItem(STORAGE_KEYS.liveModel, liveModel);
+    }
+
     return {
       apiKey: (localStorage.getItem(STORAGE_KEYS.apiKey) || "").trim(),
-      restModel:
-        (localStorage.getItem(STORAGE_KEYS.restModel) || "").trim() ||
-        "gemini-2.5-flash",
-      liveModel:
-        (localStorage.getItem(STORAGE_KEYS.liveModel) || "").trim() ||
-        "gemini-2.5-flash-native-audio-preview-12-2025",
+      restModel,
+      liveModel,
       topicPrompt: (localStorage.getItem(STORAGE_KEYS.topicPrompt) || "").trim()
     };
   }
@@ -27,12 +43,9 @@
   function saveConfig({ apiKey, restModel, liveModel, topicPrompt }) {
     if (apiKey !== undefined) localStorage.setItem(STORAGE_KEYS.apiKey, apiKey.trim());
     if (restModel !== undefined)
-      localStorage.setItem(STORAGE_KEYS.restModel, restModel.trim() || "gemini-2.5-flash");
+      localStorage.setItem(STORAGE_KEYS.restModel, restModel.trim() || DEFAULT_REST_MODEL);
     if (liveModel !== undefined)
-      localStorage.setItem(
-        STORAGE_KEYS.liveModel,
-        liveModel.trim() || "gemini-2.5-flash-native-audio-preview-12-2025"
-      );
+      localStorage.setItem(STORAGE_KEYS.liveModel, liveModel.trim() || DEFAULT_LIVE_MODEL);
     if (topicPrompt !== undefined)
       localStorage.setItem(STORAGE_KEYS.topicPrompt, topicPrompt.trim());
   }
