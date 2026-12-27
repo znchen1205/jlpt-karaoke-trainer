@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261227b" />
+  <link rel="stylesheet" href="styles.css?v=20261227c" />
 </head>
 <body>
   <div class="app-shell">
@@ -66,14 +66,28 @@
       <section class="prompt-box">
         <div class="prompt-label">請看著中文開口說日文</div>
         <h2 class="chinese-prompt" id="chinesePrompt">載入題目中...</h2>
-        <div class="situation-note" id="situationNote"></div>
       </section>
 
-      <!-- Display Mode Switcher & Progressive Hints -->
+      <!-- Primary Speak & Karaoke Read-Aloud Buttons (Moved UP right below prompt!) -->
+      <section class="top-action-bar">
+        <button id="btnSpeak" class="btn-mic" title="快捷鍵 Enter：開始/停止麥克風口說輸入與錄音">
+          <span class="btn-icon">🎙️</span>
+          <span id="btnSpeakLabel">開口說 (口語輸入)</span>
+          <kbd>Enter</kbd>
+        </button>
+
+        <button id="btnPlayKaraoke" class="btn-karaoke" title="快捷鍵 Space：播放標準語音並啟動卡拉OK字幕滾動跟唱">
+          <span class="btn-icon">▶️</span>
+          <span id="btnPlayLabel">卡拉OK領唱跟讀</span>
+          <kbd>Space</kbd>
+        </button>
+      </section>
+
+      <!-- Display Mode Switcher & Grammar Hint -->
       <section class="assist-toolbar">
         <div class="mode-tabs" role="tablist" aria-label="字幕顯示模式">
-          <button class="mode-tab active" data-mode="blind" title="只看中文盲說，講對的字會即時翻開點亮！">
-            🙈 盲說挑戰 <span class="sub-hint">(講對自動亮字)</span>
+          <button class="mode-tab active" data-mode="blind" title="只看中文盲說，說過的字貼入空格、錯字標紅！">
+            🙈 盲說挑戰 <span class="sub-hint">(對綠／錯紅)</span>
           </button>
           <button class="mode-tab" data-mode="pitch-only" title="只顯示高低重音線與拍數，不看假名">
             〰️ 僅看重音軌
@@ -86,12 +100,6 @@
         <div class="hint-buttons">
           <button id="btnGrammarHint" class="btn-hint" title="快捷鍵 G：顯示接續規則、動詞變化或敬語提示">
             💡 文法／變化提示 <kbd>G</kbd>
-          </button>
-          <button id="btnPeekFirst" class="btn-hint" title="快捷鍵 H：偷看第一小節開頭與重音">
-            👀 偷看開頭 <kbd>H</kbd>
-          </button>
-          <button id="btnRevealAnswer" class="btn-hint btn-reveal" title="快捷鍵 A：直接公布本題完整解答與重音解析（下一題會自動恢復盲說）">
-            👁️ 公布解答 <kbd>A</kbd>
           </button>
         </div>
       </section>
@@ -127,21 +135,21 @@
         </div>
       </section>
 
-      <!-- Live Voice Recognition & Diagnostic Feedback Bar -->
+      <!-- Live Voice Recognition & Diagnostic Feedback Bar (Streamlined) -->
       <section class="voice-feedback-box" id="voiceFeedbackBox">
         <div class="mic-status-row">
           <div class="mic-indicator" id="micIndicator">
             <span class="pulse-ring"></span>
-            <span id="micStatusText">點擊下方「🎙️ 開口說」或按 Enter 開始語音輸入</span>
+            <span id="micStatusText">待命中</span>
           </div>
           <div class="accuracy-meter" id="accuracyMeter">
             命中率：<strong id="accuracyScore">--%</strong>
           </div>
         </div>
 
-        <div class="transcript-display">
+        <div class="transcript-display hidden" id="transcriptRow">
           <span class="transcript-label">辨識結果：</span>
-          <span id="liveTranscript" class="transcript-text placeholder">（尚未收到語音輸入，亦可切換下方手動打字測試）</span>
+          <span id="liveTranscript" class="transcript-text"></span>
         </div>
 
         <div id="diagnosticTip" class="diagnostic-tip hidden"></div>
@@ -152,23 +160,11 @@
         </div>
       </section>
 
-      <!-- Primary Karaoke Controls -->
+      <!-- Secondary Controls & Navigation -->
       <section class="controls-bar">
         <button id="btnPrev" class="btn-nav" title="上一題 (←)">◀ 上一題</button>
 
         <div class="primary-actions">
-          <button id="btnSpeak" class="btn-mic" title="快捷鍵 Enter：開始/停止麥克風口說輸入與錄音">
-            <span class="btn-icon">🎙️</span>
-            <span id="btnSpeakLabel">開口說 (口語輸入)</span>
-            <kbd>Enter</kbd>
-          </button>
-
-          <button id="btnPlayKaraoke" class="btn-karaoke" title="快捷鍵 Space：播放標準語音並啟動卡拉OK字幕滾動跟唱">
-            <span class="btn-icon">▶️</span>
-            <span id="btnPlayLabel">卡拉OK領唱跟讀</span>
-            <kbd>Space</kbd>
-          </button>
-
           <button id="btnReplayUser" class="btn-secondary" disabled title="回放剛剛自己錄下的聲音">
             🔁 聽我的錄音
           </button>
@@ -364,8 +360,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261227b"></script>
-  <script src="gemini.js?v=20261227b"></script>
-  <script src="app.js?v=20261227b"></script>
+  <script src="questions.js?v=20261227c"></script>
+  <script src="gemini.js?v=20261227c"></script>
+  <script src="app.js?v=20261227c"></script>
 </body>
 </html>

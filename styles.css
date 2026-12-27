@@ -465,6 +465,20 @@ body {
   color: #cbd5e1;
 }
 
+/* Top Primary Action Bar (Speak + Read Aloud right below prompt) */
+.top-action-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.top-action-bar .btn-mic,
+.top-action-bar .btn-karaoke {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 14px;
+}
+
 /* Assist Toolbar */
 .assist-toolbar {
   display: flex;
@@ -856,6 +870,34 @@ kbd {
   border-color: #22c55e;
   color: #86efac;
   box-shadow: 0 0 12px rgba(34, 197, 94, 0.3);
+}
+
+/* Spoken Wrong Mora (Filled into slot in Red!) */
+.mora-cell.spoken-wrong .mora-text {
+  opacity: 1 !important;
+}
+.mora-cell.spoken-wrong .mora-box::after {
+  display: none !important;
+}
+.mora-cell.spoken-wrong .mora-box {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: #f43f5e;
+  color: #fda4af;
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.28);
+}
+
+/* Extra inserted spoken mora badge between tiles */
+.extra-mora-pill {
+  align-self: flex-end;
+  margin-bottom: 10px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(244, 63, 94, 0.25);
+  border: 1px solid #f43f5e;
+  color: #fecdd3;
+  white-space: nowrap;
 }
 
 /* Kanji Subtitle Underneath Chunk */
@@ -1365,17 +1407,26 @@ button {
     display: none;
   }
 
+  .top-action-bar {
+    gap: 8px;
+  }
+
+  .top-action-bar .btn-mic,
+  .top-action-bar .btn-karaoke {
+    padding: 11px 8px;
+    font-size: 0.86rem;
+  }
+
   .hint-buttons {
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    display: flex;
   }
 
   .btn-hint {
+    width: 100%;
     justify-content: center;
-    padding: 8px 4px;
-    font-size: 0.76rem;
+    padding: 8px 10px;
+    font-size: 0.8rem;
     white-space: nowrap;
   }
 

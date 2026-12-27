@@ -35,7 +35,10 @@
           hira: kataToHira(ch),
           dropAfter: false,
           pitch: "L",
-          spokenHit: false
+          spokenHit: false,
+          spokenWrong: null,
+          extraBefore: [],
+          extraAfter: []
         });
       }
     }
@@ -109,11 +112,8 @@
     streakBadge: document.getElementById("streakBadge"),
     questionCounter: document.getElementById("questionCounter"),
     chinesePrompt: document.getElementById("chinesePrompt"),
-    situationNote: document.getElementById("situationNote"),
     modeTabs: document.querySelectorAll(".mode-tab"),
     btnGrammarHint: document.getElementById("btnGrammarHint"),
-    btnPeekFirst: document.getElementById("btnPeekFirst"),
-    btnRevealAnswer: document.getElementById("btnRevealAnswer"),
     grammarHintDrawer: document.getElementById("grammarHintDrawer"),
     hintGrammarText: document.getElementById("hintGrammarText"),
     hintAccentText: document.getElementById("hintAccentText"),
@@ -122,6 +122,7 @@
     micIndicator: document.getElementById("micIndicator"),
     micStatusText: document.getElementById("micStatusText"),
     accuracyScore: document.getElementById("accuracyScore"),
+    transcriptRow: document.getElementById("transcriptRow"),
     liveTranscript: document.getElementById("liveTranscript"),
     diagnosticTip: document.getElementById("diagnosticTip"),
     manualInputRow: document.getElementById("manualInputRow"),
@@ -258,15 +259,13 @@
     state.showGrammarHint = false;
     state.completedCurrent = false;
     els.btnGrammarHint.classList.remove("active");
-    els.btnPeekFirst.classList.remove("active");
-    els.btnRevealAnswer.classList.remove("active");
-    els.btnRevealAnswer.innerHTML = '👁️ 公布解答 <kbd>A</kbd>';
     els.grammarHintDrawer.classList.add("hidden");
     els.diagnosticTip.classList.add("hidden");
     els.manualJapaneseInput.value = "";
     els.accuracyScore.textContent = "--%";
-    els.liveTranscript.textContent = "（點擊「🎙️ 開口說」看著中文直接講日文，講對的卡拉OK字塊會即時亮燈！）";
-    els.liveTranscript.classList.add("placeholder");
+    els.micStatusText.textContent = "待命中";
+    els.liveTranscript.textContent = "";
+    els.transcriptRow.classList.add("hidden");
 
     // 清除上一題錄音與 AI 批改卡
     if (state.userAudioUrl) {
@@ -287,7 +286,6 @@
     `;
     els.questionCounter.textContent = `${state.currentIndex + 1} / ${state.filteredQuestions.length}`;
     els.chinesePrompt.textContent = q.zh;
-    els.situationNote.textContent = q.situation || "";
 
     els.hintGrammarText.textContent = q.grammarHint || "注意動詞時態與助詞接續。";
     els.hintAccentText.textContent = q.accentHint || "注意第一、二拍高低必定不同，重音核(↘)後維持低音。";
@@ -369,6 +367,15 @@
       moraRow.className = "mora-row";
 
       chunk.moras.forEach((mora, mIdx) => {
+        // 若使用者在此拍前多講了額外拍子，顯示紅色小氣泡 (+X)
+        if (mora.extraBefore && mora.extraBefore.length > 0) {
+          const pill = document.createElement("span");
+          pill.className = "extra-mora-pill";
+          pill.textContent = "+" + mora.extraBefore.join("");
+          pill.title = "多講的拍子";
+          moraRow.appendChild(pill);
+        }
+
         const cell = document.createElement("div");
         cell.className = "mora-cell";
         cell.dataset.globalIndex = mora.globalIndex;
@@ -382,8 +389,9 @@
           mora.spokenHit;
 
         if (!showPitch) cell.classList.add("blind-hidden");
-        if (!isRevealed) cell.classList.add("mask-text");
+        if (!isRevealed && !mora.spokenWrong) cell.classList.add("mask-text");
         if (mora.spokenHit) cell.classList.add("spoken-hit");
+        else if (mora.spokenWrong && !isRevealed) cell.classList.add("spoken-wrong");
 
         // 高低音程軌道 (Pitch Lane)
         const lane = document.createElement("div");
@@ -409,17 +417,26 @@
           lane.appendChild(step);
         }
 
-        // 卡拉OK假名方塊
+        // 卡拉OK假名方塊（盲測錯字時顯示使用者說錯的字並標紅）
         const box = document.createElement("div");
         box.className = "mora-box";
         const span = document.createElement("span");
         span.className = "mora-text";
-        span.textContent = mora.text;
+        span.textContent =
+          !isRevealed && mora.spokenWrong ? mora.spokenWrong : mora.text;
         box.appendChild(span);
 
         cell.appendChild(lane);
         cell.appendChild(box);
         moraRow.appendChild(cell);
+
+        if (mora.extraAfter && mora.extraAfter.length > 0) {
+          const pillAfter = document.createElement("span");
+          pillAfter.className = "extra-mora-pill";
+          pillAfter.textContent = "+" + mora.extraAfter.join("");
+          pillAfter.title = "多講的拍子";
+          moraRow.appendChild(pillAfter);
+        }
       });
 
       const kanjiSub = document.createElement("div");
@@ -674,48 +691,112 @@
     return res;
   }
 
-  // 使用 LCS 動態規劃對齊使用者說出的拍子與目標卡拉OK拍子
-  function alignSpokenMoras(spokenMoraList, targetMoras) {
+  function isSameMora(spoken, targetHira) {
+    return (
+      spoken === targetHira ||
+      (spoken === "わ" && targetHira === "は") ||
+      (spoken === "お" && targetHira === "を") ||
+      (spoken === "え" && targetHira === "へ")
+    );
+  }
+
+  // 半全域序列對齊 (Prefix-aware Edit Distance)：
+  // 將使用者實際說出的拍子逐格貼入目標空格（命中=綠字、替換錯字=紅字、多講=紅氣泡）
+  function alignSpokenMorasDetailed(spokenMoraList, targetMoras) {
     const m = spokenMoraList.length;
     const n = targetMoras.length;
-    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+
+    targetMoras.forEach((t) => {
+      t.spokenHit = false;
+      t.spokenWrong = null;
+      t.extraBefore = [];
+      t.extraAfter = [];
+    });
+
+    if (m === 0 || n === 0) return;
+
+    const dp = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
+    const bt = Array.from({ length: m + 1 }, () => new Uint8Array(n + 1));
+    // 1: match/sub (diag), 2: insert extra spoken (up), 3: delete target (left)
+
+    for (let i = 1; i <= m; i++) {
+      dp[i][0] = i * 1.0;
+      bt[i][0] = 2;
+    }
+    for (let j = 1; j <= n; j++) {
+      dp[0][j] = j * 1.0;
+      bt[0][j] = 3;
+    }
 
     for (let i = 1; i <= m; i++) {
       for (let j = 1; j <= n; j++) {
-        const isSame =
-          spokenMoraList[i - 1] === targetMoras[j - 1].hira ||
-          (spokenMoraList[i - 1] === "わ" && targetMoras[j - 1].hira === "は") ||
-          (spokenMoraList[i - 1] === "お" && targetMoras[j - 1].hira === "を") ||
-          (spokenMoraList[i - 1] === "え" && targetMoras[j - 1].hira === "へ");
-        if (isSame) {
-          dp[i][j] = dp[i - 1][j - 1] + 1;
+        const match = isSameMora(spokenMoraList[i - 1], targetMoras[j - 1].hira);
+        const diagCost = dp[i - 1][j - 1] + (match ? 0 : 1.15);
+        const upCost = dp[i - 1][j] + 1.0;
+        const leftCost = dp[i][j - 1] + 1.0;
+
+        if (diagCost <= upCost && diagCost <= leftCost) {
+          dp[i][j] = diagCost;
+          bt[i][j] = 1;
+        } else if (upCost <= leftCost) {
+          dp[i][j] = upCost;
+          bt[i][j] = 2;
         } else {
-          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+          dp[i][j] = leftCost;
+          bt[i][j] = 3;
         }
       }
     }
 
-    // 回溯找出命中的目標拍索引
-    const matchedTargetIndices = new Set();
+    // 找出最適合目前口說進度的前綴終點 bestJ（說到一半不會亂把後半段塞滿）
+    let bestJ = Math.min(m, n);
+    let bestCost = dp[m][bestJ];
+    for (let j = 1; j <= n; j++) {
+      if (
+        dp[m][j] < bestCost - 0.001 ||
+        (Math.abs(dp[m][j] - bestCost) <= 0.001 && Math.abs(j - m) < Math.abs(bestJ - m))
+      ) {
+        bestCost = dp[m][j];
+        bestJ = j;
+      }
+    }
+
+    // 回溯對齊結果
+    const ops = [];
     let i = m;
-    let j = n;
-    while (i > 0 && j > 0) {
-      const isSame =
-        spokenMoraList[i - 1] === targetMoras[j - 1].hira ||
-        (spokenMoraList[i - 1] === "わ" && targetMoras[j - 1].hira === "は") ||
-        (spokenMoraList[i - 1] === "お" && targetMoras[j - 1].hira === "を") ||
-        (spokenMoraList[i - 1] === "え" && targetMoras[j - 1].hira === "へ");
-      if (isSame && dp[i][j] === dp[i - 1][j - 1] + 1) {
-        matchedTargetIndices.add(j - 1);
+    let j = bestJ;
+    while (i > 0 || j > 0) {
+      const move = bt[i][j];
+      if (i > 0 && j > 0 && move === 1) {
+        ops.push({ type: "diag", s: spokenMoraList[i - 1], tIdx: j - 1 });
         i--;
         j--;
-      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+      } else if (i > 0 && (j === 0 || move === 2)) {
+        ops.push({ type: "ins", s: spokenMoraList[i - 1], beforeIdx: j });
         i--;
       } else {
+        ops.push({ type: "del", tIdx: j - 1 });
         j--;
       }
     }
-    return matchedTargetIndices;
+    ops.reverse();
+
+    for (const op of ops) {
+      if (op.type === "diag") {
+        const target = targetMoras[op.tIdx];
+        if (isSameMora(op.s, target.hira)) {
+          target.spokenHit = true;
+        } else {
+          target.spokenWrong = op.s;
+        }
+      } else if (op.type === "ins") {
+        if (op.beforeIdx < n) {
+          targetMoras[op.beforeIdx].extraBefore.push(op.s);
+        } else if (n > 0) {
+          targetMoras[n - 1].extraAfter.push(op.s);
+        }
+      }
+    }
   }
 
   // 智慧文法與接續錯誤診斷
@@ -771,18 +852,11 @@
 
     state.lastRawTranscript = rawText.trim();
     els.liveTranscript.textContent = rawText;
-    els.liveTranscript.classList.remove("placeholder");
+    els.transcriptRow.classList.remove("hidden");
 
     const normHira = normalizeJapaneseToHira(rawText, q);
     const spokenMoras = splitHiraToMoraStrings(normHira);
-    const hitIndices = alignSpokenMoras(spokenMoras, state.flatMoras);
-
-    state.flatMoras.forEach((m, idx) => {
-      // 保留本題已命中的字塊（像卡拉OK唱過去亮燈）
-      if (hitIndices.has(idx)) {
-        m.spokenHit = true;
-      }
-    });
+    alignSpokenMorasDetailed(spokenMoras, state.flatMoras);
 
     const totalHits = state.flatMoras.filter((m) => m.spokenHit).length;
     const accuracy = Math.round((totalHits / Math.max(1, state.flatMoras.length)) * 100);
@@ -858,9 +932,9 @@
     state.isListening = true;
 
     els.btnSpeak.classList.add("recording");
-    els.btnSpeakLabel.textContent = "⏹ 說完了 (停止錄音)";
+    els.btnSpeakLabel.textContent = "⏹ 停止錄音";
     els.micIndicator.classList.add("listening");
-    els.micStatusText.textContent = "🔴 正在聆聽日文口說並錄音中... 請直接看著中文說日文！";
+    els.micStatusText.textContent = "🔴 聆聽中...";
 
     startAudioRecording();
 
@@ -899,7 +973,7 @@
     els.btnSpeak.classList.remove("recording");
     els.btnSpeakLabel.textContent = "開口說 (口語輸入)";
     els.micIndicator.classList.remove("listening");
-    els.micStatusText.textContent = "點擊「🎙️ 開口說」重試，或點「⚖️ AB重音比對」聽自己的重音";
+    els.micStatusText.textContent = state.lastRawTranscript ? "已完成" : "待命中";
 
     if (state.recognition) {
       try {
@@ -979,22 +1053,6 @@
       state.showGrammarHint = !state.showGrammarHint;
       els.btnGrammarHint.classList.toggle("active", state.showGrammarHint);
       els.grammarHintDrawer.classList.toggle("hidden", !state.showGrammarHint);
-    });
-
-    els.btnPeekFirst.addEventListener("click", () => {
-      state.peekFirstChunk = !state.peekFirstChunk;
-      els.btnPeekFirst.classList.toggle("active", state.peekFirstChunk);
-      renderKaraokeTrack();
-    });
-
-    els.btnRevealAnswer.addEventListener("click", () => {
-      state.revealedCurrent = !state.revealedCurrent;
-      els.btnRevealAnswer.classList.toggle("active", state.revealedCurrent);
-      els.btnRevealAnswer.innerHTML = state.revealedCurrent
-        ? '🙈 隱藏解答 <kbd>A</kbd>'
-        : '👁️ 公布解答 <kbd>A</kbd>';
-      updateAnalysisVisibility();
-      renderKaraokeTrack();
     });
 
     // 主控制列
@@ -1108,12 +1166,6 @@
       } else if (e.key === "g" || e.key === "G") {
         e.preventDefault();
         els.btnGrammarHint.click();
-      } else if (e.key === "h" || e.key === "H") {
-        e.preventDefault();
-        els.btnPeekFirst.click();
-      } else if (e.key === "a" || e.key === "A") {
-        e.preventDefault();
-        els.btnRevealAnswer.click();
       } else if (e.code === "ArrowRight") {
         e.preventDefault();
         els.btnNext.click();
