@@ -420,10 +420,14 @@
         // 卡拉OK假名方塊（盲測錯字時顯示使用者說錯的字並標紅）
         const box = document.createElement("div");
         box.className = "mora-box";
+        const displayKana =
+          !isRevealed && mora.spokenWrong ? mora.spokenWrong : mora.text;
+        if (displayKana.length >= 2) {
+          box.classList.add("double-kana");
+        }
         const span = document.createElement("span");
         span.className = "mora-text";
-        span.textContent =
-          !isRevealed && mora.spokenWrong ? mora.spokenWrong : mora.text;
+        span.textContent = displayKana;
         box.appendChild(span);
 
         cell.appendChild(lane);
@@ -875,7 +879,9 @@
   }
 
   async function startAudioRecording() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return false;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       state.recordedChunks = [];
@@ -900,8 +906,9 @@
       };
 
       recorder.start();
-    } catch (_) {
-      // 若無麥克風權限，由 SpeechRecognition onerror 統一提示
+      return true;
+    } catch (err) {
+      return false;
     }
   }
 
@@ -913,57 +920,62 @@
     }
   }
 
-  function startListening() {
+  async function startListening() {
     stopKaraokePlayback();
 
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      els.manualInputRow.classList.remove("hidden");
-      els.manualJapaneseInput.focus();
-      els.micStatusText.textContent = "⚠️ 此瀏覽器不支援即時日文語音辨識，請改用 Chrome / Edge 或下方鍵盤輸入";
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = "ja-JP";
-    rec.interimResults = true;
-    rec.continuous = true;
-    state.recognition = rec;
     state.isListening = true;
-
     els.btnSpeak.classList.add("recording");
     els.btnSpeakLabel.textContent = "⏹ 停止錄音";
     els.micIndicator.classList.add("listening");
-    els.micStatusText.textContent = "🔴 聆聽中...";
+    els.micStatusText.textContent = "🔴 錄音聆聽中...";
 
-    startAudioRecording();
+    // 1. 先啟動實體錄音（確保 Android Edge / Safari 就算不支援 SpeechRecognition 也能錄音給 Gemini 批改！）
+    const recOk = await startAudioRecording();
 
-    rec.onresult = (event) => {
-      let combined = "";
-      for (let i = 0; i < event.results.length; i++) {
-        combined += event.results[i][0].transcript;
+    // 2. 再嘗試啟動即時語音辨識（若瀏覽器不支援或行動裝置麥克風衝突，不中斷實體錄音）
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = "ja-JP";
+      rec.interimResults = true;
+      rec.continuous = true;
+      state.recognition = rec;
+
+      rec.onresult = (event) => {
+        let combined = "";
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i][0].transcript;
+        }
+        evaluateTranscript(combined);
+      };
+
+      rec.onerror = (event) => {
+        if (event.error === "not-allowed" && !recOk) {
+          els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請允許麥克風或改用鍵盤輸入";
+          els.manualInputRow.classList.remove("hidden");
+          stopListening();
+        }
+      };
+
+      rec.onend = () => {
+        // 若實體錄音還在跑，不要因為 SpeechRecognition 自動結束就把錄音砍掉
+        state.recognition = null;
+        const recorderActive =
+          state.mediaRecorder && state.mediaRecorder.state === "recording";
+        if (state.isListening && !recorderActive) {
+          stopListening();
+        }
+      };
+
+      try {
+        rec.start();
+      } catch (_) {
+        state.recognition = null;
       }
-      evaluateTranscript(combined);
-    };
-
-    rec.onerror = (event) => {
-      if (event.error === "not-allowed") {
-        els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請在瀏覽器網址列允許麥克風，或使用下方鍵盤輸入";
-        els.manualInputRow.classList.remove("hidden");
-      } else if (event.error !== "aborted" && event.error !== "no-speech") {
-        els.micStatusText.textContent = `語音提示：${event.error}（可再點一次開口說重試）`;
-      }
-    };
-
-    rec.onend = () => {
-      if (state.isListening) {
-        stopListening();
-      }
-    };
-
-    try {
-      rec.start();
-    } catch (_) {
+    } else if (!recOk) {
+      els.manualInputRow.classList.remove("hidden");
+      els.manualJapaneseInput.focus();
+      els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
       stopListening();
     }
   }
@@ -1250,8 +1262,13 @@
         els.btnGeminiSettings.click();
         return;
       }
+      // 若還在錄音中直接按批改，自動幫你先停止錄音並等待音檔封裝完成
+      if (state.isListening) {
+        stopListening();
+        await new Promise((r) => setTimeout(r, 300));
+      }
       if (!state.lastAudioBlob && !state.lastRawTranscript) {
-        alert("請先點「🎙️ 開口說」錄下你的日文口說（或在下方輸入日文），再讓 Gemini 聽音批改喔！");
+        alert("請先點上方「🎙️ 口說錄音」講完日文並按「⏹ 停止錄音」，再點「✨ Gemini 聽音批改」喔！");
         return;
       }
       const q = getCurrentQuestion();

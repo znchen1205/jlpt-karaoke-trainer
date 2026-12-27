@@ -802,6 +802,13 @@ kbd {
 .mora-text {
   position: relative;
   z-index: 2;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.mora-box.double-kana .mora-text {
+  font-size: 0.78em;
+  letter-spacing: -0.08em;
 }
 
 /* Blind / Pitch-only text masking */
