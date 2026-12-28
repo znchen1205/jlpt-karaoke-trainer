@@ -1530,6 +1530,34 @@ button {
     white-space: nowrap;
   }
 
+  .settings-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .filter-levels {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 5px;
+    width: 100%;
+  }
+
+  .filter-cats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+
+  .filter-levels .chip,
+  .filter-cats .chip {
+    padding: 6px 2px;
+    font-size: 0.75rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+
   .stage-card {
     padding: 14px 12px;
     gap: 14px;

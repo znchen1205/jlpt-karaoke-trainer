@@ -259,7 +259,7 @@
 
   // ==================== 題庫篩選與載入 ====================
   const LEVEL_LABELS = { ALL: "全部", N5: "N5", N4: "N4", N3: "N3", N2: "N2" };
-  const CAT_LABELS = { ALL: "綜合", verb: "動詞變化", keigo: "敬語實戰", grammar: "文法接續" };
+  const CAT_LABELS = { ALL: "綜合", verb: "動詞", keigo: "敬語", grammar: "文法" };
 
   function updateFilterCounts() {
     els.levelFilters.querySelectorAll(".chip").forEach((btn) => {

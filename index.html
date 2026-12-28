@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261229a" />
+  <link rel="stylesheet" href="styles.css?v=20261229b" />
 </head>
 <body>
   <div class="app-shell">
@@ -30,8 +30,7 @@
       </div>
 
       <div class="settings-row">
-        <div class="filter-group" id="levelFilters" aria-label="JLPT 級別篩選">
-          <span class="group-label">級別</span>
+        <div class="filter-group filter-levels" id="levelFilters" aria-label="JLPT 級別篩選">
           <button class="chip active" data-level="ALL">全部</button>
           <button class="chip" data-level="N5">N5</button>
           <button class="chip" data-level="N4">N4</button>
@@ -39,12 +38,11 @@
           <button class="chip" data-level="N2">N2</button>
         </div>
 
-        <div class="filter-group" id="categoryFilters" aria-label="特訓主題篩選">
-          <span class="group-label">特訓</span>
+        <div class="filter-group filter-cats" id="categoryFilters" aria-label="特訓主題篩選">
           <button class="chip active" data-cat="ALL">綜合</button>
-          <button class="chip" data-cat="verb">動詞變化</button>
-          <button class="chip" data-cat="keigo">敬語實戰</button>
-          <button class="chip" data-cat="grammar">文法接續</button>
+          <button class="chip" data-cat="verb">動詞</button>
+          <button class="chip" data-cat="keigo">敬語</button>
+          <button class="chip" data-cat="grammar">文法</button>
         </div>
       </div>
     </header>
@@ -385,8 +383,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261229a"></script>
-  <script src="gemini.js?v=20261229a"></script>
-  <script src="app.js?v=20261229a"></script>
+  <script src="questions.js?v=20261229b"></script>
+  <script src="gemini.js?v=20261229b"></script>
+  <script src="app.js?v=20261229b"></script>
 </body>
 </html>
