@@ -242,25 +242,27 @@ ${customTopic ? `學習者特別要求：${customTopic}` : ""}
 
     return list
       .filter((q) => q && q.zh && Array.isArray(q.chunks) && q.chunks.length > 0)
-      .map((q, idx) => ({
-        id: `ai-${Date.now()}-${idx}`,
-        level: ["N5", "N4", "N3", "N2"].includes(q.level) ? q.level : "N3",
-        category: ["verb", "keigo", "grammar", "accent"].includes(q.category)
+      .map((q, idx) => {
+        const primaryCat = ["verb", "keigo", "grammar", "accent"].includes(q.category)
           ? q.category
-          : "grammar",
-        categoryLabel: q.categoryLabel || "AI 特訓",
-        targetBadge: `✨ AI出題：${q.targetBadge || "口說特訓"}`,
-        zh: q.zh,
-        situation: q.situation || "Gemini 動態生成口說練習題",
-        chunks: q.chunks.map((c) => ({
-          surface: String(c.surface || ""),
-          reading: String(c.reading || "")
-        })),
-        grammarHint: q.grammarHint || "",
-        accentHint: q.accentHint || "",
-        breakdown: q.breakdown || "",
-        trap: q.trap || ""
-      }));
+          : "grammar";
+        return {
+          id: `ai-${Date.now()}-${idx}`,
+          level: ["N5", "N4", "N3", "N2"].includes(q.level) ? q.level : "N3",
+          tags: [primaryCat],
+          categoryLabel: q.categoryLabel || "AI 特訓",
+          grammarPoint: `✨ ${q.targetBadge || q.grammarPoint || "AI 動態特訓"}`,
+          zh: q.zh,
+          chunks: q.chunks.map((c) => ({
+            surface: String(c.surface || ""),
+            reading: String(c.reading || "")
+          })),
+          grammarHint: q.grammarHint || "",
+          accentHint: q.accentHint || "",
+          breakdown: q.breakdown || "",
+          trap: q.trap || ""
+        };
+      });
   }
 
   // ==================== 模式 A：Gemini Live API 即時雙向語音家教 ====================

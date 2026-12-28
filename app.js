@@ -69,12 +69,35 @@
   }
 
   // ==================== 狀態管理 ====================
+  const DONE_STORAGE_KEY = "jlpt_karaoke_done_ids";
+  function loadDoneIds() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(DONE_STORAGE_KEY) || "[]");
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+  function saveDoneIds(set) {
+    try {
+      localStorage.setItem(DONE_STORAGE_KEY, JSON.stringify(Array.from(set)));
+    } catch (_) {}
+  }
+
+  function questionHasTag(q, cat) {
+    if (cat === "ALL") return true;
+    if (Array.isArray(q.tags)) return q.tags.includes(cat);
+    return q.category === cat;
+  }
+
   const state = {
     allQuestions: [...(window.JLPT_QUESTIONS || [])],
     filteredQuestions: [],
     currentIndex: 0,
     levelFilter: "ALL",
     catFilter: "ALL",
+    catalogLevelFilter: "ALL",
+    doneIds: loadDoneIds(),
     displayMode: "blind", // 'blind' | 'pitch-only' | 'karaoke'
     showGrammarHint: false,
     peekFirstChunk: false,
@@ -155,7 +178,14 @@
     customSurface: document.getElementById("customSurface"),
     customReading: document.getElementById("customReading"),
     customHint: document.getElementById("customHint"),
-    // Gemini UI
+    // Gemini & Catalog UI
+    btnOpenCatalog: document.getElementById("btnOpenCatalog"),
+    catalogModal: document.getElementById("catalogModal"),
+    btnCloseCatalogModal: document.getElementById("btnCloseCatalogModal"),
+    catalogSearchInput: document.getElementById("catalogSearchInput"),
+    catalogLevelTabs: document.getElementById("catalogLevelTabs"),
+    catalogSummary: document.getElementById("catalogSummary"),
+    catalogList: document.getElementById("catalogList"),
     btnGeminiSettings: document.getElementById("btnGeminiSettings"),
     apiKeyStatusDot: document.getElementById("apiKeyStatusDot"),
     btnToggleLivePanel: document.getElementById("btnToggleLivePanel"),
@@ -228,17 +258,56 @@
   }
 
   // ==================== 題庫篩選與載入 ====================
-  function applyFilters() {
-    state.filteredQuestions = state.allQuestions.filter((q) => {
-      const matchLevel = state.levelFilter === "ALL" || q.level === state.levelFilter;
-      const matchCat = state.catFilter === "ALL" || q.category === state.catFilter;
-      return matchLevel && matchCat;
+  const LEVEL_LABELS = { ALL: "全部", N5: "N5", N4: "N4", N3: "N3", N2: "N2" };
+  const CAT_LABELS = { ALL: "綜合", verb: "動詞變化", keigo: "敬語實戰", grammar: "文法接續" };
+
+  function updateFilterCounts() {
+    els.levelFilters.querySelectorAll(".chip").forEach((btn) => {
+      const lvl = btn.dataset.level;
+      const count = state.allQuestions.filter((q) => lvl === "ALL" || q.level === lvl).length;
+      btn.innerHTML = `${LEVEL_LABELS[lvl] || lvl}<span class="chip-count">${count}</span>`;
     });
 
-    if (state.filteredQuestions.length === 0) {
-      state.filteredQuestions = [...state.allQuestions];
+    els.categoryFilters.querySelectorAll(".chip").forEach((btn) => {
+      const cat = btn.dataset.cat;
+      const count = state.allQuestions.filter((q) => {
+        const matchLvl = state.levelFilter === "ALL" || q.level === state.levelFilter;
+        return matchLvl && questionHasTag(q, cat);
+      }).length;
+      btn.innerHTML = `${CAT_LABELS[cat] || cat}<span class="chip-count">${count}</span>`;
+      btn.classList.toggle("empty-cat", count === 0);
+    });
+  }
+
+  function applyFilters(preserveQuestionId) {
+    updateFilterCounts();
+
+    let matched = state.allQuestions.filter((q) => {
+      const matchLevel = state.levelFilter === "ALL" || q.level === state.levelFilter;
+      return matchLevel && questionHasTag(q, state.catFilter);
+    });
+
+    // 若該級別＋特訓組合剛好為 0 題（如 N5＋敬語實戰），自動放寬為跨級別該特訓並提示
+    if (matched.length === 0) {
+      matched = state.allQuestions.filter((q) => questionHasTag(q, state.catFilter));
+      if (matched.length > 0) {
+        state.levelFilter = "ALL";
+        els.levelFilters.querySelectorAll(".chip").forEach((c) => {
+          c.classList.toggle("active", c.dataset.level === "ALL");
+        });
+        updateFilterCounts();
+      } else {
+        matched = [...state.allQuestions];
+      }
     }
-    state.currentIndex = 0;
+
+    state.filteredQuestions = matched;
+    if (preserveQuestionId) {
+      const foundIdx = matched.findIndex((q) => q.id === preserveQuestionId);
+      state.currentIndex = foundIdx >= 0 ? foundIdx : 0;
+    } else {
+      state.currentIndex = 0;
+    }
     loadCurrentQuestion();
   }
 
@@ -279,10 +348,11 @@
     els.geminiGradeCard.classList.add("hidden");
 
     // 更新標籤與題目
+    const gpLabel = q.grammarPoint || q.targetBadge || "";
     els.questionBadges.innerHTML = `
       <span class="badge badge-level">${q.level}</span>
       <span class="badge badge-cat">${q.categoryLabel}</span>
-      <span class="badge badge-target">${q.targetBadge || ""}</span>
+      <span class="badge badge-target">${gpLabel}</span>
     `;
     els.questionCounter.textContent = `${state.currentIndex + 1} / ${state.filteredQuestions.length}`;
     els.chinesePrompt.textContent = q.zh;
@@ -872,6 +942,8 @@
     if (accuracy >= 88 && !state.completedCurrent) {
       state.completedCurrent = true;
       state.streak++;
+      state.doneIds.add(q.id);
+      saveDoneIds(state.doneIds);
       els.streakBadge.textContent = `🔥 連續完成 ${state.streak} 題`;
       playSuccessChime();
       updateAnalysisVisibility();
@@ -1148,11 +1220,10 @@
       const newQ = {
         id: "custom-" + Date.now(),
         level: els.customLevel.value,
-        category: els.customCat.value,
+        tags: [els.customCat.value],
         categoryLabel: catNames[els.customCat.value] || "自訂特訓",
-        targetBadge: "自訂口說句",
+        grammarPoint: "自訂口說句",
         zh,
-        situation: "自訂卡拉OK重音與口說練習句",
         chunks,
         grammarHint: els.customHint.value.trim() || "自訂練習句",
         accentHint: "依照您標記的「＼」位置繪製高低重音軌"
@@ -1172,6 +1243,7 @@
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (!els.customModal.classList.contains("hidden")) return;
       if (!els.geminiSettingsModal.classList.contains("hidden")) return;
+      if (!els.catalogModal.classList.contains("hidden")) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -1189,6 +1261,147 @@
         e.preventDefault();
         els.btnPrev.click();
       }
+    });
+  }
+
+  // ==================== 文法與題庫目錄 ====================
+  function renderCatalog() {
+    const keyword = (els.catalogSearchInput.value || "").trim().toLowerCase();
+    const curQ = getCurrentQuestion();
+
+    const list = state.allQuestions.filter((q) => {
+      const lvlMatch =
+        state.catalogLevelFilter === "ALL" ||
+        (state.catalogLevelFilter === "accent"
+          ? questionHasTag(q, "accent")
+          : q.level === state.catalogLevelFilter);
+      if (!lvlMatch) return false;
+      if (!keyword) return true;
+      const haystack = [
+        q.level,
+        q.categoryLabel,
+        q.grammarPoint || q.targetBadge || "",
+        q.zh,
+        q.grammarHint || "",
+        q.chunks.map((c) => c.surface).join("")
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(keyword);
+    });
+
+    const doneCount = list.filter((q) => state.doneIds.has(q.id)).length;
+    els.catalogSummary.textContent = `顯示 ${list.length} 題（已完成 ${doneCount} 題）— 點擊任一考點直接跳題練習`;
+    els.catalogList.innerHTML = "";
+
+    if (list.length === 0) {
+      els.catalogList.innerHTML =
+        '<div class="live-msg system">找不到符合條件的文法，可試試其他關鍵字或用「✨ AI 動態出 3 題」生成！</div>';
+      return;
+    }
+
+    list.forEach((q) => {
+      const item = document.createElement("div");
+      item.className = "catalog-item" + (curQ && curQ.id === q.id ? " is-current" : "");
+
+      const main = document.createElement("div");
+      main.className = "catalog-item-main";
+      const gp = q.grammarPoint || q.targetBadge || q.categoryLabel;
+      const doneMark = state.doneIds.has(q.id) ? '<span class="catalog-done">✅ 已練</span>' : "";
+
+      main.innerHTML = `
+        <div class="catalog-item-top">
+          <span class="catalog-lvl">${q.level}</span>
+          <span class="catalog-gp">${gp}</span>
+          ${doneMark}
+        </div>
+        <div class="catalog-zh">${q.zh}</div>
+      `;
+
+      const aiBtn = document.createElement("button");
+      aiBtn.className = "btn-ai-more";
+      aiBtn.textContent = "✨ +3題";
+      aiBtn.title = `讓 Gemini 針對「${gp}」再出 3 題不同情境`;
+      aiBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!window.GeminiIntegration) return;
+        const cfg = window.GeminiIntegration.getConfig();
+        if (!cfg.apiKey) {
+          els.catalogModal.classList.add("hidden");
+          els.btnGeminiSettings.click();
+          return;
+        }
+        aiBtn.disabled = true;
+        aiBtn.textContent = "⏳ 出題中";
+        try {
+          const newQs = await window.GeminiIntegration.generateQuestionsWithGemini({
+            level: q.level,
+            category: "ALL",
+            customTopic: `請專門針對「${gp}」這個文法／變化考點，設計 3 個不同生活或商務情境的口說例句。`,
+            count: 3
+          });
+          if (newQs.length > 0) {
+            state.allQuestions = [...newQs, ...state.allQuestions];
+            state.levelFilter = "ALL";
+            state.catFilter = "ALL";
+            els.levelFilters.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.level === "ALL"));
+            els.categoryFilters.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.cat === "ALL"));
+            els.catalogModal.classList.add("hidden");
+            applyFilters(newQs[0].id);
+            els.diagnosticTip.textContent = `✨ 已針對「${gp}」新增 ${newQs.length} 題卡拉OK特訓，馬上開練！`;
+            els.diagnosticTip.className = "diagnostic-tip perfect";
+            els.diagnosticTip.classList.remove("hidden");
+          }
+        } catch (err) {
+          alert(`AI 出題失敗：${err.message}`);
+        } finally {
+          aiBtn.disabled = false;
+          aiBtn.textContent = "✨ +3題";
+        }
+      });
+
+      item.addEventListener("click", () => {
+        // 跳題：若目前篩選不包含這題，切到「全部＋綜合」以確保必能跳到
+        const inCurrent = state.filteredQuestions.some((fq) => fq.id === q.id);
+        if (!inCurrent) {
+          state.levelFilter = "ALL";
+          state.catFilter = "ALL";
+          els.levelFilters.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.level === "ALL"));
+          els.categoryFilters.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.cat === "ALL"));
+        }
+        els.catalogModal.classList.add("hidden");
+        applyFilters(q.id);
+      });
+
+      item.appendChild(main);
+      item.appendChild(aiBtn);
+      els.catalogList.appendChild(item);
+    });
+  }
+
+  function bindCatalogEvents() {
+    els.btnOpenCatalog.addEventListener("click", () => {
+      els.catalogModal.classList.remove("hidden");
+      renderCatalog();
+    });
+
+    els.btnCloseCatalogModal.addEventListener("click", () => {
+      els.catalogModal.classList.add("hidden");
+    });
+
+    els.catalogModal.addEventListener("click", (e) => {
+      if (e.target === els.catalogModal) els.catalogModal.classList.add("hidden");
+    });
+
+    els.catalogSearchInput.addEventListener("input", renderCatalog);
+
+    els.catalogLevelTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      els.catalogLevelTabs.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      state.catalogLevelFilter = btn.dataset.clevel;
+      renderCatalog();
     });
   }
 
@@ -1407,6 +1620,7 @@
     window.speechSynthesis.onvoiceschanged = populateVoices;
   }
   bindEvents();
+  bindCatalogEvents();
   bindGeminiEvents();
   applyFilters();
 })();

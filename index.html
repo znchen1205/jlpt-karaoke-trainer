@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261227e" />
+  <link rel="stylesheet" href="styles.css?v=20261229a" />
 </head>
 <body>
   <div class="app-shell">
@@ -17,11 +17,14 @@
           <p class="subtitle">中翻日反射 × 高低重音軌 × 動詞・敬語・文法接續 × Gemini Live 家教</p>
         </div>
         <div class="brand-actions">
+          <button id="btnOpenCatalog" class="btn-catalog" title="查詢 N5-N2 所有文法目錄、搜尋句型並直接跳題">
+            📚 文法目錄
+          </button>
           <button id="btnGeminiSettings" class="btn-gemini-key" title="設定 Google AI Studio API Key">
             🔑 Gemini API <span id="apiKeyStatusDot" class="status-dot off"></span>
           </button>
           <button id="btnToggleLivePanel" class="btn-gemini-live" title="開啟 Gemini Live 即時雙向語音家教">
-            📞 Live 即時語音家教
+            📞 Live 家教
           </button>
         </div>
       </div>
@@ -40,9 +43,8 @@
           <span class="group-label">特訓</span>
           <button class="chip active" data-cat="ALL">綜合</button>
           <button class="chip" data-cat="verb">動詞變化</button>
-          <button class="chip" data-cat="keigo">敬語轉換</button>
+          <button class="chip" data-cat="keigo">敬語實戰</button>
           <button class="chip" data-cat="grammar">文法接續</button>
-          <button class="chip" data-cat="accent">重音陷阱</button>
         </div>
       </div>
     </header>
@@ -270,6 +272,29 @@
       </div>
     </section>
 
+    <!-- Grammar Catalog Modal -->
+    <div id="catalogModal" class="modal-backdrop hidden">
+      <div class="modal-card modal-catalog">
+        <div class="modal-header">
+          <h3>📚 JLPT 文法與題庫目錄</h3>
+          <button id="btnCloseCatalogModal" class="btn-close">✕</button>
+        </div>
+        <div class="catalog-search-row">
+          <input type="text" id="catalogSearchInput" placeholder="搜尋文法、中文或考點（例：うちに、使役、敬語、かねない）..." autocomplete="off" />
+        </div>
+        <div class="catalog-tabs" id="catalogLevelTabs">
+          <button class="chip active" data-clevel="ALL">全部</button>
+          <button class="chip" data-clevel="N5">N5</button>
+          <button class="chip" data-clevel="N4">N4</button>
+          <button class="chip" data-clevel="N3">N3</button>
+          <button class="chip" data-clevel="N2">N2</button>
+          <button class="chip" data-clevel="accent">🎯 重音陷阱</button>
+        </div>
+        <div id="catalogSummary" class="catalog-summary">共 62 題</div>
+        <div id="catalogList" class="catalog-list"></div>
+      </div>
+    </div>
+
     <!-- Gemini API Settings Modal -->
     <div id="geminiSettingsModal" class="modal-backdrop hidden">
       <div class="modal-card">
@@ -360,8 +385,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261227e"></script>
-  <script src="gemini.js?v=20261227e"></script>
-  <script src="app.js?v=20261227e"></script>
+  <script src="questions.js?v=20261229a"></script>
+  <script src="gemini.js?v=20261229a"></script>
+  <script src="app.js?v=20261229a"></script>
 </body>
 </html>
