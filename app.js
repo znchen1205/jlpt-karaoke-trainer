@@ -401,10 +401,47 @@
     }
   }
 
+  // 判斷重音導唱模式下，該拍是否為「開頭／結尾／詞塊末尾助詞」骨架提示
+  const TWO_MORA_PARTICLES = new Set([
+    "から", "まで", "ので", "のに", "には", "では", "ても", "でも", "だけ", "ほど", "より", "けど", "とか"
+  ]);
+  const ONE_MORA_PARTICLES = new Set([
+    "は", "が", "を", "に", "で", "へ", "と", "も", "の", "か", "よ", "ね", "わ", "や"
+  ]);
+
+  function getPitchScaffoldType(chunk, mIdx, totalChunks) {
+    const len = chunk.moras.length;
+    const isFirstChunk = chunk.chunkIndex === 0;
+    const isLastChunk = chunk.chunkIndex === totalChunks - 1;
+
+    // 1. 檢查詞塊末尾助詞（需前面至少保留 1 拍詞幹，避免短詞整塊破梗）
+    if (len >= 3) {
+      const lastTwo = chunk.moras[len - 2].hira + chunk.moras[len - 1].hira;
+      if (TWO_MORA_PARTICLES.has(lastTwo) && mIdx >= len - 2) {
+        return "particle";
+      }
+    }
+    if (len >= 2) {
+      const lastOne = chunk.moras[len - 1].hira;
+      if (ONE_MORA_PARTICLES.has(lastOne) && mIdx === len - 1) {
+        return "particle";
+      }
+    }
+
+    // 2. 整句開頭、整句結尾，以及每個詞塊的開頭第 1 拍
+    if (isFirstChunk && mIdx === 0) return "edge";
+    if (isLastChunk && mIdx === len - 1) return "edge";
+    if (mIdx === 0 && len >= 2) return "edge";
+
+    return null;
+  }
+
   // ==================== 繪製 DAM/JOYSOUND 風格重音＆卡拉OK字幕軌 ====================
   function renderKaraokeTrack() {
     els.karaokeTrack.innerHTML = "";
+    els.karaokeTrack.classList.toggle("mode-karaoke", state.displayMode === "karaoke");
 
+    const totalChunks = state.parsedChunks.length;
     state.parsedChunks.forEach((chunk) => {
       const isChunkPeeked =
         state.revealedCurrent ||
@@ -450,8 +487,16 @@
         cell.className = "mora-cell";
         cell.dataset.globalIndex = mora.globalIndex;
 
+        const scaffoldType =
+          state.displayMode === "pitch-only"
+            ? getPitchScaffoldType(chunk, mIdx, totalChunks)
+            : null;
+
         const isRevealed =
-          state.displayMode === "karaoke" || isChunkPeeked || mora.spokenHit;
+          state.displayMode === "karaoke" ||
+          isChunkPeeked ||
+          mora.spokenHit ||
+          Boolean(scaffoldType);
         const showPitch =
           state.displayMode === "karaoke" ||
           state.displayMode === "pitch-only" ||
@@ -460,8 +505,15 @@
 
         if (!showPitch) cell.classList.add("blind-hidden");
         if (!isRevealed && !mora.spokenWrong) cell.classList.add("mask-text");
-        if (mora.spokenHit) cell.classList.add("spoken-hit");
-        else if (mora.spokenWrong && !isRevealed) cell.classList.add("spoken-wrong");
+
+        if (mora.spokenHit) {
+          cell.classList.add("spoken-hit");
+        } else if (mora.spokenWrong) {
+          cell.classList.add("spoken-wrong");
+        } else if (scaffoldType && !isChunkPeeked) {
+          cell.classList.add("scaffold-hint");
+          if (scaffoldType === "particle") cell.classList.add("particle-hint");
+        }
 
         // 高低音程軌道 (Pitch Lane)
         const lane = document.createElement("div");
@@ -487,11 +539,14 @@
           lane.appendChild(step);
         }
 
-        // 卡拉OK假名方塊（盲測錯字時顯示使用者說錯的字並標紅）
+        // 卡拉OK假名方塊：
+        // - 盲說 / 重音導唱：講錯時直接把使用者說錯的字貼進格子並標紅
+        // - 完整字幕：維持標準假名空心字，唸對填綠、唸錯標紅
         const box = document.createElement("div");
         box.className = "mora-box";
-        const displayKana =
-          !isRevealed && mora.spokenWrong ? mora.spokenWrong : mora.text;
+        const showWrongChar =
+          state.displayMode !== "karaoke" && !mora.spokenHit && Boolean(mora.spokenWrong);
+        const displayKana = showWrongChar ? mora.spokenWrong : mora.text;
         if (displayKana.length >= 2) {
           box.classList.add("double-kana");
         }
