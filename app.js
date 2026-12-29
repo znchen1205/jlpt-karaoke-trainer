@@ -117,6 +117,10 @@
     isPlayingUserAudio: false,
     isComparingAB: false,
     abCompareTimer: null,
+    userAudioWatchdog: null,
+    recordStartMs: 0,
+    lastRecordDurationMs: 0,
+    karaokeEndWatchdog: null,
     recognition: null,
     mediaRecorder: null,
     activeMicStream: null,
@@ -671,23 +675,27 @@
     });
   }
 
-  function stopKaraokePlayback() {
+  function stopKaraokePlayback(keepABFlag) {
     if (state.countInTimer) {
       clearInterval(state.countInTimer);
       state.countInTimer = null;
+    }
+    if (state.karaokeEndWatchdog) {
+      clearTimeout(state.karaokeEndWatchdog);
+      state.karaokeEndWatchdog = null;
     }
     if (state.karaokeRafId) {
       cancelAnimationFrame(state.karaokeRafId);
       state.karaokeRafId = null;
     }
-    if ("speechSynthesis" in window) {
+    if ("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
       window.speechSynthesis.cancel();
     }
     els.countInBanner.classList.add("hidden");
     els.karaokeTrack.classList.remove("karaoke-playing");
     state.isPlayingKaraoke = false;
     els.btnPlayLabel.textContent = "導讀";
-    if (state.isComparingAB) {
+    if (!keepABFlag && state.isComparingAB) {
       state.isComparingAB = false;
       els.btnCompareAB.textContent = "⚖️ AB比對";
       els.btnCompareAB.classList.remove("playing-active");
@@ -747,13 +755,17 @@
       return;
     }
 
-    window.speechSynthesis.cancel();
-    const fullText = q.chunks.map((c) => c.surface).join("、");
-    // 用無頓號自然句發音，但保留自然語流
+    const wasBusy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (wasBusy) {
+      window.speechSynthesis.cancel();
+    }
+
+    // 用無頓號自然句發音，保留自然語流
     const naturalSentence = q.chunks.map((c) => c.surface).join("");
     const utter = new SpeechSynthesisUtterance(naturalSentence);
     utter.lang = "ja-JP";
     utter.rate = rate;
+    utter.volume = 1;
 
     const voice = pickBestJapaneseVoice();
     if (voice) utter.voice = voice;
@@ -768,6 +780,28 @@
     let startTime = null;
     let speechEnded = false;
 
+    function finishPlayback() {
+      if (speechEnded) return;
+      speechEnded = true;
+      if (state.karaokeEndWatchdog) {
+        clearTimeout(state.karaokeEndWatchdog);
+        state.karaokeEndWatchdog = null;
+      }
+      moraCells.forEach((c) => {
+        c.classList.remove("singing");
+        c.classList.add("sung");
+      });
+      const finishedAB = state.isComparingAB;
+      setTimeout(() => {
+        if (state.isPlayingKaraoke) {
+          stopKaraokePlayback(false);
+          if (finishedAB) {
+            els.micStatusText.textContent = "✅ AB 重音比對完成";
+          }
+        }
+      }, 420);
+    }
+
     function stepFrame(now) {
       if (!state.isPlayingKaraoke || speechEnded) return;
       if (!startTime) startTime = now;
@@ -776,7 +810,6 @@
       const activeIdx = Math.min(totalMoras - 1, Math.floor(progress * totalMoras));
 
       moraCells.forEach((cell, idx) => {
-        // 跟唱滾動時，讓正在唱的拍子就算在盲說模式也能亮起字與重音！
         if (idx < activeIdx) {
           cell.classList.remove("singing");
           cell.classList.add("sung");
@@ -800,36 +833,40 @@
     }
 
     utter.onstart = () => {
-      startTime = performance.now();
+      if (!startTime) startTime = performance.now();
       state.karaokeRafId = requestAnimationFrame(stepFrame);
     };
 
-    utter.onend = () => {
-      speechEnded = true;
-      moraCells.forEach((c) => {
-        c.classList.remove("singing");
-        c.classList.add("sung");
-      });
-      setTimeout(() => {
-        if (state.isPlayingKaraoke) {
-          stopKaraokePlayback();
-        }
-      }, 450);
-    };
+    utter.onend = finishPlayback;
 
     utter.onerror = () => {
       speechEnded = true;
-      stopKaraokePlayback();
+      stopKaraokePlayback(false);
     };
 
-    window.speechSynthesis.speak(utter);
-    // 保險機制：部分瀏覽器 onstart 延遲時直接啟動動畫計時
-    setTimeout(() => {
-      if (state.isPlayingKaraoke && !startTime && !speechEnded) {
-        startTime = performance.now();
-        state.karaokeRafId = requestAnimationFrame(stepFrame);
-      }
-    }, 180);
+    // 避免 Android Chromium 同一個 tick 內 cancel() 與 speak() 競態互砍
+    const launchSpeak = () => {
+      if (!state.isPlayingKaraoke) return;
+      window.speechSynthesis.speak(utter);
+      setTimeout(() => {
+        if (state.isPlayingKaraoke && !startTime && !speechEnded) {
+          startTime = performance.now();
+          state.karaokeRafId = requestAnimationFrame(stepFrame);
+        }
+      }, 180);
+      // 行動版 TTS onend 萬一漏觸發時的自動收尾保護
+      state.karaokeEndWatchdog = setTimeout(() => {
+        if (state.isPlayingKaraoke && !speechEnded) {
+          finishPlayback();
+        }
+      }, totalEstimatedMs + 1800);
+    };
+
+    if (wasBusy) {
+      setTimeout(launchSpeak, 55);
+    } else {
+      launchSpeak();
+    }
   }
 
   // ==================== 口語輸入 (SpeechRecognition + Gemini Live STT + MediaRecorder) ====================
@@ -1200,6 +1237,10 @@
       };
 
       recorder.onstop = async () => {
+        if (state.recordStartMs > 0) {
+          state.lastRecordDurationMs = Math.max(600, Date.now() - state.recordStartMs);
+          state.recordStartMs = 0;
+        }
         stream.getTracks().forEach((t) => t.stop());
         if (state.activeMicStream === stream) {
           state.activeMicStream = null;
@@ -1243,6 +1284,7 @@
         }
       };
 
+      state.recordStartMs = Date.now();
       recorder.start();
       return stream;
     } catch (err) {
@@ -1548,6 +1590,10 @@
       clearTimeout(state.abCompareTimer);
       state.abCompareTimer = null;
     }
+    if (state.userAudioWatchdog) {
+      clearTimeout(state.userAudioWatchdog);
+      state.userAudioWatchdog = null;
+    }
     if (state.userAudioEl) {
       try {
         state.userAudioEl.onended = null;
@@ -1597,12 +1643,13 @@
 
     // 若單純點「🔁 回放」時正在回放，則切換為停止
     if (!isPartOfAB && state.isPlayingUserAudio && !state.isComparingAB) {
-      stopUserAudioPlayback();
+      stopUserAudioPlayback(false);
       els.micStatusText.textContent = "已停止回放";
       return;
     }
 
-    stopKaraokePlayback();
+    // 關鍵修復：傳入 isPartOfAB 以保留 state.isComparingAB = true，不再誤把 B 段取消！
+    stopKaraokePlayback(isPartOfAB);
     stopUserAudioPlayback(isPartOfAB);
     ensureAudioCtx();
 
@@ -1611,14 +1658,21 @@
     state.isPlayingUserAudio = true;
 
     if (isPartOfAB) {
-      els.micStatusText.textContent = "🅰️ [A段] 正在播放你的錄音（聽聽看自己的高低起伏）...";
+      els.micStatusText.textContent = "🅰️ [A段] 正在播放你的錄音（留意自己的高低起伏）...";
     } else {
       els.btnReplayUser.textContent = "⏹ 停止";
       els.btnReplayUser.classList.add("playing-active");
       els.micStatusText.textContent = "👂 正在回放你的日文錄音...";
     }
 
-    audio.onended = () => {
+    let endedHandled = false;
+    const handleEnded = () => {
+      if (endedHandled) return;
+      endedHandled = true;
+      if (state.userAudioWatchdog) {
+        clearTimeout(state.userAudioWatchdog);
+        state.userAudioWatchdog = null;
+      }
       state.isPlayingUserAudio = false;
       state.userAudioEl = null;
       els.btnReplayUser.textContent = "🔁 回放";
@@ -1630,38 +1684,57 @@
       }
     };
 
+    audio.onended = handleEnded;
     audio.onerror = () => {
-      stopUserAudioPlayback();
+      stopUserAudioPlayback(false);
       els.micStatusText.textContent = "⚠️ 錄音回放失敗，請重新錄製一次";
     };
 
+    // 保險計時：部分行動版 WebM 容器無 duration 標頭時，若超過實際錄音秒數 + 900ms 仍未觸發 onended 則自動推進至 B 段
+    if (state.lastRecordDurationMs > 0) {
+      state.userAudioWatchdog = setTimeout(() => {
+        if (state.isPlayingUserAudio && state.userAudioEl === audio) {
+          try {
+            audio.pause();
+          } catch (_) {}
+          handleEnded();
+        }
+      }, state.lastRecordDurationMs + 900);
+    }
+
     audio.play().catch(() => {
-      stopUserAudioPlayback();
+      stopUserAudioPlayback(false);
       els.micStatusText.textContent = "⚠️ 瀏覽器阻擋音訊播放，請再點一次";
     });
   }
 
   function compareAB() {
-    if (!state.userAudioUrl) return;
+    if (!state.userAudioUrl && !state.lastAudioBlob) return;
 
     // 若已在 AB 比對播放中，再按一次即可隨時停止
     if (state.isComparingAB) {
-      stopUserAudioPlayback();
-      stopKaraokePlayback();
+      stopUserAudioPlayback(false);
+      stopKaraokePlayback(false);
       els.micStatusText.textContent = "已停止 AB 比對";
       return;
     }
 
-    // 關鍵行動版修復：趁點擊手勢有效時預先喚醒 Web Speech TTS 引擎，避免幾秒後 A 段播完接 B 段時被手機瀏覽器靜音攔截！
-    if ("speechSynthesis" in window) {
+    // 1. 先清理舊播放狀態（必須在設為 true 與解鎖 TTS 之前執行！）
+    stopKaraokePlayback(false);
+    stopUserAudioPlayback(false);
+
+    // 2. 趁點擊手勢有效時預先喚醒手機端 Web Speech TTS 引擎（使用極短無聲日文單音，確保 Android 不略過空字串）
+    if ("speechSynthesis" in window && !window.speechSynthesis.speaking) {
       try {
-        window.speechSynthesis.cancel();
-        const unlockUtter = new SpeechSynthesisUtterance("");
+        const unlockUtter = new SpeechSynthesisUtterance("あ");
+        unlockUtter.lang = "ja-JP";
         unlockUtter.volume = 0;
+        unlockUtter.rate = 3.0;
         window.speechSynthesis.speak(unlockUtter);
       } catch (_) {}
     }
 
+    // 3. 標記進入 AB 比對模式，播完 A 段後無縫接續 B 段標準重音導讀
     state.isComparingAB = true;
     els.btnCompareAB.textContent = "⏹ 停止";
     els.btnCompareAB.classList.add("playing-active");
@@ -1673,7 +1746,7 @@
         state.abCompareTimer = null;
         if (!state.isComparingAB) return;
         startKaraokePlayback(false, true);
-      }, 280);
+      }, 260);
     }, true);
   }
 
