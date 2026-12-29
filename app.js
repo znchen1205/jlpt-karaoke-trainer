@@ -368,6 +368,8 @@
     els.diagnosticTip.classList.add("hidden");
     els.manualJapaneseInput.value = "";
     els.accuracyScore.textContent = "--%";
+    els.accuracyScore.parentElement?.classList.remove("score-high");
+    els.micIndicator.classList.remove("done-ok");
     els.micStatusText.textContent = "待命中";
     els.liveTranscript.textContent = "";
     els.transcriptRow.classList.add("hidden");
@@ -384,18 +386,16 @@
     els.btnCompareAB.disabled = true;
     els.geminiGradeCard.classList.add("hidden");
 
-    // 更新標籤與題目
+    // 更新無框極簡標籤與題目
     const gpLabel = q.grammarPoint || q.targetBadge || "";
-    els.questionBadges.innerHTML = `
-      <span class="badge badge-level">${q.level}</span>
-      <span class="badge badge-cat">${q.categoryLabel}</span>
-      <span class="badge badge-target">${gpLabel}</span>
-    `;
-    els.questionCounter.textContent = `${state.currentIndex + 1}/${state.filteredQuestions.length}`;
+    els.questionBadges.innerHTML = gpLabel
+      ? `${q.level} · ${q.categoryLabel} · <strong>${gpLabel}</strong>`
+      : `${q.level} · ${q.categoryLabel}`;
+    els.questionCounter.textContent = `${state.currentIndex + 1} / ${state.filteredQuestions.length}`;
     els.chinesePrompt.textContent = q.zh;
 
-    els.hintGrammarText.textContent = q.grammarHint || "注意動詞時態與助詞接續。";
-    els.hintAccentText.textContent = q.accentHint || "注意第一、二拍高低必定不同，重音核(↘)後維持低音。";
+    els.hintGrammarText.textContent = q.breakdown || q.grammarHint || "注意動詞時態與助詞接續。";
+    els.hintAccentText.textContent = q.accentHint || "第一、二拍高低必不同，重音核後維持低音。";
 
     // 解析每一詞塊與拍數
     state.parsedChunks = [];
@@ -431,9 +431,8 @@
   }
 
   function updateAnalysisVisibility() {
-    if (state.displayMode === "karaoke" || state.completedCurrent || state.revealedCurrent) {
-      els.analysisCard.classList.remove("hidden");
-    } else {
+    // 解析重點已濃縮整合進上方「提示」抽屜，過關時不再自動彈出底部巨型解析卡干擾畫面
+    if (els.analysisCard) {
       els.analysisCard.classList.add("hidden");
     }
   }
@@ -614,13 +613,13 @@
       els.karaokeTrack.appendChild(chunkEl);
     });
 
-    // 錄音進行中時，在句尾最後一個詞塊旁直接顯示「⏹ 停止錄音」鍵（按 pointerdown 即刻觸發，不受即時重繪影響）
+    // 錄音進行中時，在句尾最後一個詞塊旁直接顯示「■ 停止錄音」鍵
     if (state.isListening) {
       const stopTile = document.createElement("button");
       stopTile.type = "button";
       stopTile.id = "btnStopAtEnd";
       stopTile.className = "sentence-end-stop-btn";
-      stopTile.innerHTML = "<span>⏹</span><span>停止錄音</span>";
+      stopTile.innerHTML = "<span>■</span><span>停止錄音</span>";
       stopTile.title = "說完句尾點此停止錄音，展開回放、AB比對、AI批改與重做";
       const handleStopTrigger = (e) => {
         e.preventDefault();
@@ -697,7 +696,7 @@
     els.btnPlayLabel.textContent = "導讀";
     if (!keepABFlag && state.isComparingAB) {
       state.isComparingAB = false;
-      els.btnCompareAB.textContent = "⚖️ AB比對";
+      els.btnCompareAB.textContent = "AB比對";
       els.btnCompareAB.classList.remove("playing-active");
     }
     clearKaraokeSingingClasses();
@@ -726,19 +725,19 @@
     if (useCountIn) {
       let beat = 3;
       const beatIntervalMs = Math.round(560 / rate);
-      els.countInBanner.textContent = `🥁 預備跟唱... ${beat}`;
+      els.countInBanner.textContent = `預備跟讀... ${beat}`;
       els.countInBanner.classList.remove("hidden");
       playMetronomeClick(false);
 
       state.countInTimer = setInterval(() => {
         beat--;
         if (beat > 0) {
-          els.countInBanner.textContent = `🥁 預備跟唱... ${beat}`;
+          els.countInBanner.textContent = `預備跟讀... ${beat}`;
           playMetronomeClick(false);
         } else {
           clearInterval(state.countInTimer);
           state.countInTimer = null;
-          els.countInBanner.textContent = "🎤 請同步開口跟唱！";
+          els.countInBanner.textContent = "請同步開口跟讀";
           playMetronomeClick(true);
           speakWithKaraokeWipe(q, rate);
         }
@@ -796,7 +795,8 @@
         if (state.isPlayingKaraoke) {
           stopKaraokePlayback(false);
           if (finishedAB) {
-            els.micStatusText.textContent = "✅ AB 重音比對完成";
+            els.micIndicator.classList.add("done-ok");
+            els.micStatusText.textContent = "AB 重音比對完成";
           }
         }
       }, 420);
@@ -1137,47 +1137,31 @@
     }
   }
 
-  // 智慧文法與接續錯誤診斷
-  function diagnoseCommonTraps(rawTranscript, normalizedHira, accuracy) {
+  // 智慧文法與接續錯誤診斷（極簡模式：僅在偵測到具體文法接續陷阱時提示，不顯示冗長祝賀橫幅）
+  function diagnoseCommonTraps(rawTranscript, normalizedHira) {
     const tips = [];
     if (normalizedHira.includes("あついのうちに")) {
-      tips.push("⚠️ 抓到接續陷阱：い形容詞「熱い」直接加「うちに」，不能加「の」喔！");
+      tips.push("接續提醒：い形容詞「熱い」直接加「うちに」，不加「の」。");
     }
     if (normalizedHira.includes("ばかりのに")) {
-      tips.push("⚠️ 抓到接續陷阱：「～たばかり」後面加「のに」中間必須有「な」➔「ばかりなのに」！");
+      tips.push("接續提醒：「～たばかり」接「のに」需加「な」➔「ばかりなのに」。");
     }
     if (normalizedHira.includes("しざるを")) {
-      tips.push("⚠️ 抓到 N2 動詞變化陷阱：「する」接「ざるを得ない」必須變成「せざるを得ません」！");
+      tips.push("變化提醒：「する」接「ざるを得ない」須改為「せざるを得ません」。");
     }
     if (normalizedHira.includes("ささせて")) {
-      tips.push("⚠️ 小心「さ入れ言葉」：サ變動詞使役是「説明させて」，多講了一個「さ」喔！");
+      tips.push("さ入れ言葉提醒：サ變動詞使役為「説明させて」，多了一個「さ」。");
     }
     if (normalizedHira.includes("おおあめなにも") || normalizedHira.includes("おおあめのにも")) {
-      tips.push("⚠️ 抓到接續陷阱：名詞接「にもかかわらず」直接接，不加「な」或「の」！");
+      tips.push("接續提醒：名詞直接接「にもかかわらず」，不加「な／の」。");
     }
     if (normalizedHira.includes("おかえりになられ")) {
-      tips.push("⚠️ 小心雙重敬語：「お帰りになる」已經是尊敬語，不必再加「られる」！");
+      tips.push("雙重敬語提醒：「お帰りになる」已是尊敬語，不必再加「られる」。");
     }
 
     if (tips.length > 0) {
       els.diagnosticTip.textContent = tips[0];
       els.diagnosticTip.className = "diagnostic-tip warn";
-      els.diagnosticTip.classList.remove("hidden");
-      return;
-    }
-
-    if (accuracy >= 90) {
-      els.diagnosticTip.textContent =
-        "🎉 完美命中！句型接續與動詞變化完全正確！點「⚖️ AB重音比對」檢查高低音是否也跟藍色音軌一致吧！";
-      els.diagnosticTip.className = "diagnostic-tip perfect";
-      els.diagnosticTip.classList.remove("hidden");
-    } else if (accuracy >= 55) {
-      const missed = state.flatMoras
-        .filter((m) => !m.spokenHit)
-        .map((m) => m.text)
-        .join("");
-      els.diagnosticTip.textContent = `💡 已經講出主幹了！還有少數拍子未命中（留意變化或助詞：${missed.slice(0, 12)}${missed.length > 12 ? "..." : ""}），可開「💡 文法提示」或點詞塊偷看！`;
-      els.diagnosticTip.className = "diagnostic-tip";
       els.diagnosticTip.classList.remove("hidden");
     } else {
       els.diagnosticTip.classList.add("hidden");
@@ -1190,7 +1174,6 @@
 
     state.lastRawTranscript = rawText.trim();
     els.liveTranscript.textContent = rawText;
-    els.transcriptRow.classList.remove("hidden");
 
     const normHira = normalizeJapaneseToHira(rawText, q);
     const spokenMoras = splitHiraToMoraStrings(normHira);
@@ -1199,16 +1182,19 @@
     const totalHits = state.flatMoras.filter((m) => m.spokenHit).length;
     const accuracy = Math.round((totalHits / Math.max(1, state.flatMoras.length)) * 100);
     els.accuracyScore.textContent = `${accuracy}%`;
+    els.accuracyScore.parentElement?.classList.toggle("score-high", accuracy >= 88);
 
     renderKaraokeTrack();
-    diagnoseCommonTraps(rawText, normHira, accuracy);
+    diagnoseCommonTraps(rawText, normHira);
 
     if (accuracy >= 88 && !state.completedCurrent) {
       state.completedCurrent = true;
       state.streak++;
       state.doneIds.add(q.id);
       saveDoneIds(state.doneIds);
-      els.streakBadge.textContent = `🔥${state.streak}`;
+      els.streakBadge.textContent = `連 ${state.streak}`;
+      els.streakBadge.classList.remove("hidden");
+      els.micIndicator.classList.add("done-ok");
       playSuccessChime();
       updateAnalysisVisibility();
     }
@@ -1302,6 +1288,8 @@
       m.extraAfter = [];
     });
     els.accuracyScore.textContent = "--%";
+    els.accuracyScore.parentElement?.classList.remove("score-high");
+    els.micIndicator.classList.remove("done-ok");
     els.liveTranscript.textContent = "";
     els.transcriptRow.classList.add("hidden");
     els.diagnosticTip.classList.add("hidden");
@@ -1408,7 +1396,7 @@
       },
       onStatus: (st) => {
         if (st === "listening" && state.isListening) {
-          els.micStatusText.textContent = "🔴 即時聽寫填字中（請直接說日文）...";
+          els.micStatusText.textContent = "即時聽寫填字中...";
         }
       },
       onError: () => {}
@@ -1451,16 +1439,17 @@
 
     els.btnSpeak.classList.add("recording");
     els.btnSpeakLabel.textContent = "停止";
+    els.micIndicator.classList.remove("done-ok");
     els.micIndicator.classList.add("listening");
-    els.micStatusText.textContent = "🔴 即時聽寫填字中...";
+    els.micStatusText.textContent = "即時聽寫填字中...";
 
     // 情境 A：行動裝置 + 已設定 Gemini API Key
     if (isMobile && hasGeminiKey) {
-      els.micStatusText.textContent = "🟡 啟動即時聽寫中（可直接開口）...";
+      els.micStatusText.textContent = "啟動聽寫中（可直接開口）...";
       const stream = await startAudioRecording(true);
       if (!stream) {
         els.manualInputRow.classList.remove("hidden");
-        els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
+        els.micStatusText.textContent = "無法存取麥克風，請允許權限或改用鍵盤輸入";
         stopListening(false);
         return;
       }
@@ -1470,7 +1459,7 @@
       }
       const wsOk = await launchGeminiRealtimeStt(stream, sharedCtx);
       if (!wsOk && state.isListening) {
-        els.micStatusText.textContent = "🔴 錄音中（按句尾停止後自動填字）...";
+        els.micStatusText.textContent = "錄音中（按句尾停止後自動填字）...";
       }
       return;
     }
@@ -1604,12 +1593,12 @@
       state.userAudioEl = null;
     }
     state.isPlayingUserAudio = false;
-    els.btnReplayUser.textContent = "🔁 回放";
+    els.btnReplayUser.textContent = "回放";
     els.btnReplayUser.classList.remove("playing-active");
 
     if (!keepABFlag) {
       state.isComparingAB = false;
-      els.btnCompareAB.textContent = "⚖️ AB比對";
+      els.btnCompareAB.textContent = "AB比對";
       els.btnCompareAB.classList.remove("playing-active");
     }
   }
@@ -1635,7 +1624,7 @@
     resetCurrentSpokenSlots();
     updateAnalysisVisibility();
     updatePostRecordBarVisibility();
-    els.micStatusText.textContent = "已重置，點「🎙️ 口說」重新挑戰";
+    els.micStatusText.textContent = "已重置";
   }
 
   function playUserRecording(onEndedCallback, isPartOfAB) {
@@ -1658,11 +1647,11 @@
     state.isPlayingUserAudio = true;
 
     if (isPartOfAB) {
-      els.micStatusText.textContent = "🅰️ [A段] 正在播放你的錄音（留意自己的高低起伏）...";
+      els.micStatusText.textContent = "A段：播放你的錄音...";
     } else {
-      els.btnReplayUser.textContent = "⏹ 停止";
+      els.btnReplayUser.textContent = "停止";
       els.btnReplayUser.classList.add("playing-active");
-      els.micStatusText.textContent = "👂 正在回放你的日文錄音...";
+      els.micStatusText.textContent = "正在回放錄音...";
     }
 
     let endedHandled = false;
@@ -1675,7 +1664,7 @@
       }
       state.isPlayingUserAudio = false;
       state.userAudioEl = null;
-      els.btnReplayUser.textContent = "🔁 回放";
+      els.btnReplayUser.textContent = "回放";
       els.btnReplayUser.classList.remove("playing-active");
       if (typeof onEndedCallback === "function") {
         onEndedCallback();
@@ -1736,12 +1725,12 @@
 
     // 3. 標記進入 AB 比對模式，播完 A 段後無縫接續 B 段標準重音導讀
     state.isComparingAB = true;
-    els.btnCompareAB.textContent = "⏹ 停止";
+    els.btnCompareAB.textContent = "停止";
     els.btnCompareAB.classList.add("playing-active");
 
     playUserRecording(() => {
       if (!state.isComparingAB) return;
-      els.micStatusText.textContent = "🅱️ [B段] 標準重音導讀比對中（對照藍色高低線與 ↘ 下降點）！";
+      els.micStatusText.textContent = "B段：播放標準重音導讀...";
       state.abCompareTimer = setTimeout(() => {
         state.abCompareTimer = null;
         if (!state.isComparingAB) return;
@@ -2025,7 +2014,7 @@
       const main = document.createElement("div");
       main.className = "catalog-item-main";
       const gp = q.grammarPoint || q.targetBadge || q.categoryLabel;
-      const doneMark = state.doneIds.has(q.id) ? '<span class="catalog-done">✅ 已練</span>' : "";
+      const doneMark = state.doneIds.has(q.id) ? '<span class="catalog-done">已練</span>' : "";
 
       main.innerHTML = `
         <div class="catalog-item-top">
@@ -2038,7 +2027,7 @@
 
       const aiBtn = document.createElement("button");
       aiBtn.className = "btn-ai-more";
-      aiBtn.textContent = "✨ +3題";
+      aiBtn.textContent = "+3題";
       aiBtn.title = `讓 Gemini 針對「${gp}」再出 3 題不同情境`;
       aiBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
@@ -2263,10 +2252,10 @@
     // 4. 模式 A：Gemini Live API 即時雙向語音家教
     state.liveCoach = new GI.GeminiLiveCoach({
       onStatus: (status, label) => {
-        els.liveConnBadge.textContent = `● ${label}`;
+        els.liveConnBadge.textContent = label;
         els.liveConnBadge.className = `live-badge ${status}`;
         const connected = status === "connected";
-        els.btnLiveConnect.textContent = connected ? "⏹ 結束即時通話" : "🎙️ 開始即時通話";
+        els.btnLiveConnect.textContent = connected ? "結束通話" : "開始通話";
         els.btnLiveConnect.classList.toggle("active", connected);
         els.btnLiveSyncQ.disabled = !connected;
         els.liveTextInput.disabled = !connected;

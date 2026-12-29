@@ -4,31 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261229f" />
+  <link rel="stylesheet" href="styles.css?v=20261229g" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Ultra-Compact Single-Row Top Navigation Bar -->
+    <!-- Minimalist Monochrome Single-Row Top Bar -->
     <header class="topbar">
       <div class="topbar-left">
-        <span class="brand-icon" title="JLPT 卡拉OK口說特訓機">🎤</span>
         <button id="btnFilterToggle" class="filter-summary-btn" type="button" aria-expanded="false" title="展開／收起級別與特訓篩選">
           <span id="filterSummaryText">全部・綜合</span>
           <span class="filter-caret">▾</span>
         </button>
-        <span id="questionCounter" class="counter-pill">1/62</span>
-        <span id="streakBadge" class="streak-pill" title="連續過關題數">🔥0</span>
+        <span id="questionCounter" class="counter-pill">1 / 62</span>
+        <span id="streakBadge" class="streak-pill hidden" title="連續過關題數">連 0</span>
       </div>
 
       <div class="brand-actions">
-        <button id="btnOpenCatalog" class="btn-top-tool btn-catalog" type="button" title="查詢 N5-N2 文法目錄並直接跳題">
-          📚 <span class="top-tool-label">目錄</span>
+        <button id="btnOpenCatalog" class="btn-top-tool" type="button" title="查詢 N5-N2 文法目錄並直接跳題">
+          目錄
         </button>
-        <button id="btnToggleLivePanel" class="btn-top-tool btn-gemini-live" type="button" title="開啟 Gemini Live 即時雙向語音家教">
-          📞 <span class="top-tool-label">Live</span>
+        <button id="btnToggleLivePanel" class="btn-top-tool" type="button" title="開啟 Gemini Live 即時雙向語音家教">
+          Live
         </button>
-        <button id="btnGeminiSettings" class="btn-top-tool btn-gemini-key" type="button" title="語速聲線設定 ＆ Gemini API Key">
-          ⚙️ <span class="top-tool-label">設定</span>
+        <button id="btnGeminiSettings" class="btn-top-tool" type="button" title="導讀語速聲線設定 ＆ Gemini API Key">
+          <span>設定</span>
           <span id="apiKeyStatusDot" class="status-dot off"></span>
         </button>
       </div>
@@ -38,11 +37,11 @@
     <div class="workspace-grid">
       <!-- Left Console (Desktop Sidebar / Mobile Top Stack) -->
       <aside class="left-console">
-        <!-- Collapsible Filter & Question Generator Drawer (Always visible on Desktop, dropdown on Mobile) -->
+        <!-- Collapsible Filter & Question Generator Drawer -->
         <section id="filterDrawer" class="filter-drawer mobile-collapsed" aria-label="級別與特訓篩選面板">
           <div class="desktop-brand-title">
             <h1>JLPT 卡拉OK口說特訓機</h1>
-            <p>中翻日反射 × 東京高低重音軌 × 動詞・敬語・文法接續</p>
+            <p>中翻日反射 · 東京高低重音 · 動詞敬語接續</p>
           </div>
 
           <div class="filter-group filter-levels" id="levelFilters" aria-label="JLPT 級別篩選">
@@ -61,113 +60,108 @@
           </div>
 
           <div class="drawer-tools-row">
-            <button id="btnShuffle" class="btn-drawer-link" type="button">🔀 隨機抽題</button>
-            <button id="btnGeminiGenerate" class="btn-drawer-link btn-link-ai" type="button">✨ AI 出3題</button>
-            <button id="btnAddCustom" class="btn-drawer-link" type="button">➕ 自訂句</button>
-            <button id="btnToggleManual" class="btn-drawer-link" type="button">⌨️ 鍵盤輸入</button>
+            <button id="btnShuffle" class="btn-drawer-link" type="button">隨機抽題</button>
+            <button id="btnGeminiGenerate" class="btn-drawer-link btn-link-ai" type="button">AI 出 3 題</button>
+            <button id="btnAddCustom" class="btn-drawer-link" type="button">自訂句</button>
+            <button id="btnToggleManual" class="btn-drawer-link" type="button">鍵盤輸入</button>
           </div>
         </section>
 
-        <!-- Prompt Card with Inline Left/Right Question Navigation -->
+        <!-- Prompt Card: Borderless meta caption + Crisp white Chinese prompt -->
         <section class="prompt-box" id="promptBox">
-          <button id="btnPrev" class="btn-inline-nav" type="button" title="上一題 (←)">◀</button>
+          <button id="btnPrev" class="btn-inline-nav" type="button" title="上一題 (←)" aria-label="上一題">‹</button>
           <div class="prompt-center">
-            <div class="badges" id="questionBadges">
-              <span class="badge badge-level">N5</span>
-              <span class="badge badge-cat">動詞變化</span>
-              <span class="badge badge-target">～ないでください</span>
-            </div>
+            <div class="badges" id="questionBadges">N5 · 動詞變化 · ～ないでください</div>
             <h2 class="chinese-prompt" id="chinesePrompt">載入題目中...</h2>
           </div>
-          <button id="btnNext" class="btn-inline-nav" type="button" title="下一題 (→)">▶</button>
+          <button id="btnNext" class="btn-inline-nav" type="button" title="下一題 (→)" aria-label="下一題">›</button>
         </section>
 
-        <!-- Core 3-Button Action Row: [💡 文法] [🎙️ 口說 (Focal Hero)] [▶️ 導讀] -->
+        <!-- Core 3-Button Row: [提示]  [🎙 口說 (Single Coral Hero)]  [▶ 導讀] -->
         <section class="core-action-row">
-          <button id="btnGrammarHint" class="btn-core btn-hint" type="button" title="快捷鍵 G：顯示文法接續、動詞變化與重音提示">
-            <span>💡 文法</span>
+          <button id="btnGrammarHint" class="btn-core btn-subtle" type="button" title="快捷鍵 G：展開／收起變化與陷阱提示">
+            <span>提示</span>
             <kbd>G</kbd>
           </button>
 
           <button id="btnSpeak" class="btn-core btn-mic-hero" type="button" title="快捷鍵 Enter：開始／停止口說錄音與即時填字">
-            <span class="btn-icon">🎙️</span>
+            <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
             <span id="btnSpeakLabel">口說</span>
             <kbd>Enter</kbd>
           </button>
 
-          <button id="btnPlayKaraoke" class="btn-core btn-karaoke" type="button" title="快捷鍵 Space：播放標準語音導讀與卡拉OK滾動">
-            <span class="btn-icon">▶️</span>
+          <button id="btnPlayKaraoke" class="btn-core btn-subtle" type="button" title="快捷鍵 Space：播放標準語音導讀與卡拉OK滾動">
+            <svg class="ico-svg ico-fill" viewBox="0 0 24 24" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
             <span id="btnPlayLabel">導讀</span>
             <kbd>Space</kbd>
           </button>
         </section>
 
-        <!-- Collapsible Grammar / Verb / Keigo Hint Drawer -->
+        <!-- Concise 2-Row Hint Note (Merged Breakdown + Trap, toggled by [提示]) -->
         <section id="grammarHintDrawer" class="hint-drawer hidden">
-          <div class="hint-drawer-inner">
-            <div class="hint-col">
-              <div class="hint-title">🧩 文法接續 ＆ 變化提示</div>
-              <p id="hintGrammarText"></p>
-            </div>
-            <div class="hint-col">
-              <div class="hint-title">🎵 重音規律小撇步</div>
-              <p id="hintAccentText"></p>
-            </div>
+          <div class="hint-line">
+            <span class="hint-tag">變化</span>
+            <span id="hintGrammarText"></span>
           </div>
+          <div class="hint-line">
+            <span class="hint-tag">重音</span>
+            <span id="hintAccentText"></span>
+          </div>
+          <div class="hint-line" id="hintTrapRow">
+            <span class="hint-tag">陷阱</span>
+            <span id="ansTrap" class="trap-text"></span>
+          </div>
+          <!-- Hidden legacy hooks preserved for state compatibility -->
+          <span id="pitchNotationSummary" class="hidden"></span>
+          <span id="ansFullKanji" class="hidden"></span>
+          <span id="ansBreakdown" class="hidden"></span>
+          <div id="analysisCard" class="hidden"></div>
         </section>
       </aside>
 
-      <!-- Right Main Stage (Karaoke Viewport + Dynamic Post-Recording Bar + Reports) -->
+      <!-- Right Main Stage -->
       <main class="right-stage">
         <!-- Count-in Overlay Banner -->
-        <div id="countInBanner" class="count-in-banner hidden">預備... 3</div>
+        <div id="countInBanner" class="count-in-banner hidden">預備 3</div>
 
-        <!-- Tabbed Karaoke Viewport -->
+        <!-- Connected Folder-Style Tabbed Karaoke Box -->
         <section class="karaoke-tabbed-box">
-          <div class="mode-tabs" role="tablist" aria-label="字幕顯示模式">
+          <div class="mode-tabs" role="tablist" aria-label="練習句顯示模式分頁">
             <button class="mode-tab active" role="tab" aria-selected="true" data-mode="blind" title="只看中文盲說，說過的字即時貼入空格、錯字標紅">
-              🙈 盲說挑戰
+              盲說挑戰
             </button>
             <button class="mode-tab" role="tab" aria-selected="false" data-mode="pitch-only" title="顯示高低重音線、開頭結尾與助詞骨架提示">
-              〰️ 提示導讀
+              提示導讀
             </button>
             <button class="mode-tab" role="tab" aria-selected="false" data-mode="karaoke" title="完整空心字幕＋重音軌，隨導讀或口說即時填色">
-              🎶 完整字幕
+              完整字幕
             </button>
           </div>
 
-          <!-- DAM / JOYSOUND Style Pitch Bar & Karaoke Mora Track -->
-          <div class="karaoke-viewport" id="karaokeViewport" aria-label="卡拉OK重音與字幕軌道">
-            <!-- Integrated Status + Legend Header Bar -->
+          <!-- Minimalist Borderless Pitch & Mora Stage attached directly to Tabs -->
+          <div class="karaoke-viewport" id="karaokeViewport" role="tabpanel" aria-label="卡拉OK重音與字幕軌道">
             <div class="viewport-meta-bar">
-              <div class="mic-status-inline">
-                <div class="mic-indicator" id="micIndicator">
-                  <span class="pulse-ring"></span>
-                  <span id="micStatusText">待命中</span>
-                </div>
-                <span class="accuracy-meter" id="accuracyMeter">
-                  命中 <strong id="accuracyScore">--%</strong>
-                </span>
+              <div class="mic-indicator" id="micIndicator">
+                <span class="pulse-ring"></span>
+                <span id="micStatusText">待命中</span>
               </div>
-
-              <div class="pitch-legend">
-                <span class="legend-item"><i class="dot-high"></i>高</span>
-                <span class="legend-item"><i class="dot-low"></i>低</span>
-                <span class="legend-item"><i class="drop-mark">↘</i>核</span>
-                <span class="legend-item"><i class="dot-hit"></i>中</span>
-              </div>
+              <span class="accuracy-meter" id="accuracyMeter">
+                <strong id="accuracyScore">--%</strong>
+              </span>
             </div>
 
             <div id="karaokeTrack" class="karaoke-track">
-              <!-- Dynamically populated chunks & inline sentence-end Stop Recording button -->
+              <!-- Dynamically populated borderless word groups & inline sentence-end Stop button -->
             </div>
 
-            <!-- Inline Transcript / Diagnostic / Manual Input (shown only when active) -->
-            <div class="transcript-display hidden" id="transcriptRow">
-              <span class="transcript-label">聽寫：</span>
-              <span id="liveTranscript" class="transcript-text"></span>
-            </div>
-
+            <!-- Only shown if specific grammar trap detected or keyboard fallback toggled -->
+            <div id="transcriptRow" class="hidden"><span id="liveTranscript"></span></div>
             <div id="diagnosticTip" class="diagnostic-tip hidden"></div>
 
             <div class="manual-input-row hidden" id="manualInputRow">
@@ -176,29 +170,29 @@
           </div>
         </section>
 
-        <!-- Dynamic Post-Recording Action Bar (Appears ONLY after pressing Stop Recording!) -->
+        <!-- Calm Monochrome Post-Recording Action Bar (Appears ONLY after pressing Stop Recording) -->
         <section id="postRecordBar" class="post-record-bar hidden" aria-label="錄音後檢討與重做控制列">
           <button id="btnReplayUser" class="btn-review" type="button" disabled title="回放剛剛自己錄下的日文口說">
-            🔁 回放
+            回放
           </button>
 
           <button id="btnCompareAB" class="btn-review" type="button" disabled title="先播你的錄音(A)，再自動播放標準重音導讀(B)對照高低起伏">
-            ⚖️ AB比對
+            AB比對
           </button>
 
           <button id="btnGeminiGrade" class="btn-review btn-review-ai" type="button" title="將錄音與口說送交 Gemini 批改重音高低、敬語與文法變化">
-            ✨ AI批改
+            AI 批改
           </button>
 
-          <button id="btnRedoQuestion" class="btn-review btn-review-redo" type="button" title="清空本題填字與錄音，重新練習一次">
-            🔄 重做
+          <button id="btnRedoQuestion" class="btn-review" type="button" title="清空本題填字與錄音，重新練習一次">
+            重做
           </button>
         </section>
 
         <!-- Gemini AI Grading Result Card -->
         <section id="geminiGradeCard" class="gemini-card hidden">
           <div class="gemini-card-header">
-            <h3>✨ Gemini 聽音批改報告（重音 × 文法 × 敬語）</h3>
+            <h3>AI 聽音批改報告</h3>
             <button id="btnCloseGradeCard" class="btn-close" type="button">✕</button>
           </div>
           <div id="geminiGradeContent" class="gemini-grade-content"></div>
@@ -208,12 +202,12 @@
         <section id="geminiLivePanel" class="live-panel hidden">
           <div class="live-panel-header">
             <div class="live-title-group">
-              <span class="live-badge" id="liveConnBadge">● 未連線</span>
-              <h3>📞 Gemini Live 即時語音家教</h3>
+              <span class="live-badge" id="liveConnBadge">未連線</span>
+              <h3>Gemini Live 即時語音家教</h3>
             </div>
             <div class="live-header-actions">
-              <button id="btnLiveConnect" class="btn-live-connect" type="button">🎙️ 開始即時通話</button>
-              <button id="btnLiveSyncQ" class="btn-secondary btn-sm" type="button" disabled title="把目前題目同步給 Live 家教考你">📤 同步題目</button>
+              <button id="btnLiveConnect" class="btn-live-connect" type="button">開始通話</button>
+              <button id="btnLiveSyncQ" class="btn-secondary btn-sm" type="button" disabled title="把目前題目同步給 Live 家教考你">同步題目</button>
               <button id="btnCloseLivePanel" class="btn-close" type="button">✕</button>
             </div>
           </div>
@@ -223,34 +217,12 @@
           </p>
 
           <div id="liveTranscriptLog" class="live-log">
-            <div class="live-msg system">尚未開始通話。請先點右上角「⚙️ 設定」確認 Gemini API Key，再點「🎙️ 開始即時通話」。</div>
+            <div class="live-msg system">尚未開始通話。請先點右上角「設定」確認 Gemini API Key，再點「開始通話」。</div>
           </div>
 
           <div class="live-text-row">
             <input type="text" id="liveTextInput" placeholder="也可在此打字傳訊息給 Live 家教..." disabled />
             <button id="btnLiveSendText" class="btn-secondary btn-sm" type="button" disabled>傳送</button>
-          </div>
-        </section>
-
-        <!-- Detailed Breakdown Card (Shown when revealed/completed or in Full Subtitle mode) -->
-        <section id="analysisCard" class="analysis-card hidden">
-          <div class="analysis-header">
-            <h3>📖 句型接續・動詞變化・重音解析</h3>
-            <span id="pitchNotationSummary" class="notation-code"></span>
-          </div>
-          <div class="analysis-grid">
-            <div class="analysis-item">
-              <h4>標準日文解答</h4>
-              <p id="ansFullKanji" class="ans-jp"></p>
-            </div>
-            <div class="analysis-item">
-              <h4>關鍵變化／敬語拆解</h4>
-              <p id="ansBreakdown"></p>
-            </div>
-            <div class="analysis-item">
-              <h4>常見口說誤區（陷阱提醒）</h4>
-              <p id="ansTrap" class="trap-text"></p>
-            </div>
           </div>
         </section>
       </main>
@@ -260,7 +232,7 @@
     <div id="catalogModal" class="modal-backdrop hidden">
       <div class="modal-card modal-catalog">
         <div class="modal-header">
-          <h3>📚 JLPT 文法與題庫目錄</h3>
+          <h3>JLPT 文法與題庫目錄</h3>
           <button id="btnCloseCatalogModal" class="btn-close" type="button">✕</button>
         </div>
         <div class="catalog-search-row">
@@ -272,7 +244,7 @@
           <button class="chip" data-clevel="N4">N4</button>
           <button class="chip" data-clevel="N3">N3</button>
           <button class="chip" data-clevel="N2">N2</button>
-          <button class="chip" data-clevel="accent">🎯 重音陷阱</button>
+          <button class="chip" data-clevel="accent">重音陷阱</button>
         </div>
         <div id="catalogSummary" class="catalog-summary">共 62 題</div>
         <div id="catalogList" class="catalog-list"></div>
@@ -283,14 +255,14 @@
     <div id="geminiSettingsModal" class="modal-backdrop hidden">
       <div class="modal-card">
         <div class="modal-header">
-          <h3>⚙️ 導讀偏好 ＆ Gemini API 設定</h3>
+          <h3>導讀偏好 ＆ Gemini API 設定</h3>
           <button id="btnCloseGeminiModal" class="btn-close" type="button">✕</button>
         </div>
 
-        <div class="settings-section-title">🔊 語音導讀與練習偏好</div>
+        <div class="settings-section-title">語音導讀與練習偏好</div>
         <div class="form-row">
           <div class="form-group">
-            <label>🐢 導讀語速</label>
+            <label>導讀語速</label>
             <select id="speedSelect">
               <option value="0.65">0.65x 慢速拆拍</option>
               <option value="0.85" selected>0.85x 跟讀推薦</option>
@@ -298,7 +270,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label>🔊 日文聲線</label>
+            <label>日文聲線</label>
             <select id="voiceSelect">
               <option value="">自動選擇最佳日文語音</option>
             </select>
@@ -306,12 +278,12 @@
         </div>
         <label class="checkbox-label settings-check-row">
           <input type="checkbox" id="chkCountIn" checked />
-          <span>🥁 播放導讀前先打 3-2-1 預備節拍</span>
+          <span>播放導讀前先打 3-2-1 預備節拍</span>
         </label>
 
         <div class="settings-divider"></div>
 
-        <div class="settings-section-title">🔑 Gemini API（支援免費層 Free Tier 即時填字＆聽音批改）</div>
+        <div class="settings-section-title">Gemini API（支援免費層即時填字＆聽音批改）</div>
         <p class="modal-desc">
           API Key 僅儲存在你自己的瀏覽器 <code>localStorage</code>。可至
           <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">Google AI Studio</a>
@@ -337,7 +309,7 @@
         </div>
         <div class="modal-actions" style="gap:10px;">
           <button id="btnClearGeminiKey" class="btn-secondary" type="button">清除 Key</button>
-          <button id="btnSaveGeminiSettings" class="btn-karaoke-solid" type="button">儲存設定</button>
+          <button id="btnSaveGeminiSettings" class="btn-primary-save" type="button">儲存設定</button>
         </div>
       </div>
     </div>
@@ -346,7 +318,7 @@
     <div id="customModal" class="modal-backdrop hidden">
       <div class="modal-card">
         <div class="modal-header">
-          <h3>➕ 新增自訂卡拉OK口說題</h3>
+          <h3>新增自訂卡拉OK口說題</h3>
           <button id="btnCloseModal" class="btn-close" type="button">✕</button>
         </div>
         <p class="modal-desc">
@@ -389,14 +361,14 @@
           <input type="text" id="customHint" placeholder="例：～うちに 前接い形容詞原形；食べて 重音前移至第1拍" />
         </div>
         <div class="modal-actions">
-          <button id="btnSaveCustom" class="btn-karaoke-solid" type="button">加入練習題庫</button>
+          <button id="btnSaveCustom" class="btn-primary-save" type="button">加入題庫</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="questions.js?v=20261229f"></script>
-  <script src="gemini.js?v=20261229f"></script>
-  <script src="app.js?v=20261229f"></script>
+  <script src="questions.js?v=20261229g"></script>
+  <script src="gemini.js?v=20261229g"></script>
+  <script src="app.js?v=20261229g"></script>
 </body>
 </html>
