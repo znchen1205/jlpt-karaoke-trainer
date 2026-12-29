@@ -1,21 +1,23 @@
 :root {
-  --bg-canvas: #0a0d14;
-  --bg-surface: #121722;
-  --bg-stage: #0e131d;
-  --bg-button: #141a26;
-  --bg-button-hover: #1c2436;
-  --border-hairline: rgba(255, 255, 255, 0.08);
-  --border-active: rgba(255, 255, 255, 0.16);
+  --bg-canvas: #141b29;
+  --bg-surface: #1e273a;
+  --bg-stage: #1f2a3f;
+  --bg-slot: #2d3c59;
+  --bg-button: #243047;
+  --bg-button-hover: #2f3e5c;
+  --border-hairline: rgba(148, 163, 184, 0.24);
+  --border-slot: rgba(148, 163, 184, 0.4);
+  --border-active: rgba(226, 232, 240, 0.42);
   --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #64748b;
+  --text-secondary: #e2e8f0;
+  --text-muted: #94a3b8;
   --hero-coral: #e11d48;
   --hero-coral-top: #f43f5e;
   --pitch-high: #38bdf8;
-  --pitch-low: #334155;
+  --pitch-low: #7c8ea6;
   --pitch-drop: #fb7185;
   --hit-emerald: #4ade80;
-  --wrong-rose: #fda4af;
+  --wrong-rose: #fecdd3;
   --gold-wipe: #fbbf24;
 }
 
@@ -27,7 +29,7 @@
 
 body {
   font-family: "Noto Sans TC", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Meiryo", system-ui, sans-serif;
-  background: var(--bg-canvas);
+  background: radial-gradient(ellipse at 50% -10%, #232f46 0%, var(--bg-canvas) 68%);
   color: var(--text-primary);
   min-height: 100vh;
   min-height: 100dvh;
@@ -127,7 +129,7 @@ button {
 
 .btn-top-tool {
   background: var(--bg-button);
-  color: #94a3b8;
+  color: #cbd5e1;
   border: 1px solid var(--border-hairline);
   border-radius: 8px;
   padding: 6px 11px;
@@ -319,9 +321,9 @@ button {
 }
 
 .btn-inline-nav {
-  background: transparent;
-  color: var(--text-muted);
-  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
   width: 32px;
   height: 46px;
@@ -335,8 +337,8 @@ button {
 }
 
 .btn-inline-nav:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
 }
 
 .prompt-center {
@@ -361,7 +363,7 @@ button {
 }
 
 .badges strong {
-  color: #94a3b8;
+  color: #cbd5e1;
   font-weight: 600;
 }
 
@@ -519,9 +521,9 @@ kbd {
 }
 
 .mode-tab {
-  background: #0b0f17;
+  background: #141a28;
   color: var(--text-muted);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   border-bottom: 1px solid var(--border-hairline);
   padding: 9px 6px 8px;
   border-radius: 11px 11px 0 0;
@@ -535,7 +537,7 @@ kbd {
 
 .mode-tab:hover:not(.active) {
   color: var(--text-secondary);
-  background: #101521;
+  background: #192133;
 }
 
 /* Active Folder Tab connects seamlessly into the Karaoke Viewport below */
@@ -544,7 +546,7 @@ kbd {
   color: var(--text-primary);
   font-weight: 700;
   border-color: var(--border-hairline);
-  border-top: 2px solid #cbd5e1;
+  border-top: 2px solid #e2e8f0;
   border-bottom-color: var(--bg-stage);
   margin-bottom: -1px;
 }
@@ -559,6 +561,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .viewport-meta-bar {
@@ -580,7 +583,7 @@ kbd {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #475569;
+  background: #64748b;
   display: inline-block;
   flex-shrink: 0;
 }
@@ -686,13 +689,13 @@ kbd {
   top: 3px;
   bottom: 3px;
   width: 1.5px;
-  background: #475569;
+  background: #64748b;
   z-index: 1;
 }
 
 .pitch-step.drop-kernel {
   background: var(--pitch-drop);
-  width: 2px;
+  width: 2.5px;
 }
 
 .kernel-arrow {
@@ -704,25 +707,26 @@ kbd {
   top: 8px !important;
   bottom: auto !important;
   height: 2px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(148, 163, 184, 0.32);
 }
 
 .mora-cell.blind-hidden .pitch-step {
   display: none;
 }
 
-/* Borderless Mora Character Pad */
+/* Clear, Daylight-Readable Input Slot Keycap */
 .mora-box {
   width: 32px;
   height: 35px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.028);
-  border: none;
+  border-radius: 7px;
+  background: var(--bg-slot);
+  border: 1px solid var(--border-slot);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.22);
   display: grid;
   place-items: center;
   font-size: 1.04rem;
   font-weight: 700;
-  color: #e2e8f0;
+  color: #f1f5f9;
   position: relative;
   overflow: hidden;
   transition: all 0.14s ease;
@@ -746,8 +750,8 @@ kbd {
 
 .mora-cell.mask-text .mora-box::after {
   content: "•";
-  color: #334155;
-  font-size: 0.85rem;
+  color: rgba(203, 213, 225, 0.78);
+  font-size: 0.92rem;
   position: absolute;
 }
 
@@ -784,20 +788,22 @@ kbd {
 
 /* Hint-Reading Mode (提示導讀): Start/End & Particle Scaffold Anchors */
 .mora-cell.scaffold-hint .mora-text {
-  opacity: 0.9;
-  color: #7dd3fc;
+  opacity: 0.95;
+  color: #bae6fd;
 }
 
 .mora-cell.scaffold-hint .mora-box {
-  background: rgba(56, 189, 248, 0.07);
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.36);
 }
 
 .mora-cell.scaffold-hint.particle-hint .mora-text {
-  color: #c4b5fd;
+  color: #ddd6fe;
 }
 
 .mora-cell.scaffold-hint.particle-hint .mora-box {
-  background: rgba(168, 85, 247, 0.08);
+  background: rgba(168, 85, 247, 0.15);
+  border-color: rgba(168, 85, 247, 0.36);
 }
 
 /* Full Subtitle Mode (完整字幕): Hollow KTV Lyrics -> Fill on Sing/Speak */
@@ -808,7 +814,7 @@ kbd {
 
 .karaoke-track.mode-karaoke .mora-text {
   color: transparent;
-  -webkit-text-stroke: 1.25px #64748b;
+  -webkit-text-stroke: 1.3px #cbd5e1;
   transition: color 0.14s ease, -webkit-text-stroke 0.14s ease;
 }
 
@@ -847,7 +853,7 @@ kbd {
   color: #fde68a;
 }
 
-/* Spoken Hit: Clean Mint-Emerald Typography, Zero Neon Box Border */
+/* Spoken Hit: Calm Mint-Emerald Slot */
 .mora-cell.spoken-hit .mora-text {
   opacity: 1 !important;
 }
@@ -857,11 +863,12 @@ kbd {
 }
 
 .mora-cell.spoken-hit .mora-box {
-  background: rgba(74, 222, 128, 0.06);
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(74, 222, 128, 0.38);
   color: var(--hit-emerald);
 }
 
-/* Spoken Wrong: Focused Rose Pad + Crisp Red Bottom Bar */
+/* Spoken Wrong: Focused Rose Slot + Crisp Red Bottom Bar */
 .mora-cell.spoken-wrong .mora-text {
   opacity: 1 !important;
 }
@@ -871,7 +878,8 @@ kbd {
 }
 
 .mora-cell.spoken-wrong .mora-box {
-  background: rgba(244, 63, 94, 0.2);
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(251, 113, 133, 0.55);
   color: var(--wrong-rose);
   box-shadow: inset 0 -2px 0 #f43f5e;
 }
