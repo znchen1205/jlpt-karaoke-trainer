@@ -13,7 +13,10 @@
 
   // 解析單一詞塊的假名與重音核「＼」，輸出每一拍(Mora)的高低音(H/L)與下降點
   function parseReadingToMoras(rawReading) {
-    const normalized = rawReading.replace(/[\\／'/]/g, "＼").trim();
+    const normalized = rawReading
+      .replace(/[\\／'/]/g, "＼")
+      .replace(/[、。！？!?.,「」『』（）()・]/g, "")
+      .trim();
     const moras = [];
 
     for (let i = 0; i < normalized.length; i++) {
@@ -112,6 +115,9 @@
     isListening: false,
     recognition: null,
     mediaRecorder: null,
+    activeMicStream: null,
+    realtimeTranscriber: null,
+    committedSpeechPrefix: "",
     recordedChunks: [],
     lastAudioBlob: null,
     lastRawTranscript: "",
@@ -317,6 +323,10 @@
 
   function loadCurrentQuestion() {
     stopKaraokePlayback();
+    if (state.realtimeTranscriber) {
+      state.realtimeTranscriber.abort();
+      state.realtimeTranscriber = null;
+    }
     stopListening();
 
     const q = getCurrentQuestion();
@@ -774,24 +784,129 @@
     }, 180);
   }
 
-  // ==================== 口語輸入 (SpeechRecognition + MediaRecorder) ====================
-  function normalizeJapaneseToHira(rawText, q) {
-    let text = rawText
-      .replace(/[、。！？!?.,\s「」『』（）()・]/g, "")
-      .replace(/2/g, "二")
-      .replace(/２/g, "二");
+  // ==================== 口語輸入 (SpeechRecognition + Gemini Live STT + MediaRecorder) ====================
+  const PUNCT_RE = /[、。！？!?.,\s「」『』（）()・~～ー—\-]/g;
+  const HIRA_CHAR_RE = /^[\u3041-\u3096ー]$/;
 
-    // 1. 先將題目詞塊 surface (漢字+送假名) 轉為對應無重音核平假名
+  // 從單一詞塊 (surface, cleanRead) 自動拆解「漢字詞幹 ➔ 平假名讀音」，
+  // 確保使用者只講到一半（如只講「写真」還沒講「を」）或動詞變化講錯（如「撮り」而非「撮ら」）時也能即時轉為假名填格！
+  function extractKanjiReadingPairs(rawSurface, cleanRead) {
+    const pairs = [];
+    const cleanSurf = rawSurface.replace(/[、。！？!?.,\s「」『』（）()・]/g, "");
+    if (!cleanSurf || !cleanRead) return pairs;
+
+    pairs.push([cleanSurf, cleanRead]);
+
+    const hiraSurf = kataToHira(cleanSurf);
+    let p = 0;
+    while (
+      p < hiraSurf.length &&
+      p < cleanRead.length &&
+      HIRA_CHAR_RE.test(hiraSurf[p]) &&
+      hiraSurf[p] === cleanRead[p]
+    ) {
+      p++;
+    }
+
+    let sSurf = hiraSurf.length;
+    let sRead = cleanRead.length;
+    while (
+      sSurf > p &&
+      sRead > p &&
+      HIRA_CHAR_RE.test(hiraSurf[sSurf - 1]) &&
+      hiraSurf[sSurf - 1] === cleanRead[sRead - 1]
+    ) {
+      sSurf--;
+      sRead--;
+    }
+
+    const coreOrig = cleanSurf.slice(p, sSurf);
+    const coreHiraSurf = hiraSurf.slice(p, sSurf);
+    const coreRead = cleanRead.slice(p, sRead);
+
+    if (coreOrig && coreRead && coreOrig !== coreRead) {
+      pairs.push([coreOrig, coreRead]);
+
+      // 若漢字詞幹中間夾有送假名（如「持ち帰」➔「もちかえ」），進一步用假名錨點切分各漢字讀音
+      const tokens = coreHiraSurf.match(/[\u3041-\u3096ー]+|[^\u3041-\u3096ー]+/g);
+      const origTokens = coreOrig.match(/[\u3041-\u3096\u30a1-\u30f6ー]+|[^\u3041-\u3096\u30a1-\u30f6ー]+/g);
+      if (tokens && origTokens && tokens.length === origTokens.length && tokens.length >= 3) {
+        let pattern = "^";
+        const kanjiIndices = [];
+        tokens.forEach((tk, idx) => {
+          if (HIRA_CHAR_RE.test(tk[0])) {
+            pattern += tk.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          } else {
+            pattern += "(.+?)";
+            kanjiIndices.push(idx);
+          }
+        });
+        pattern += "$";
+        try {
+          const m = coreRead.match(new RegExp(pattern));
+          if (m) {
+            kanjiIndices.forEach((tokIdx, groupIdx) => {
+              const kText = origTokens[tokIdx];
+              const rText = m[groupIdx + 1];
+              if (kText && rText) pairs.push([kText, rText]);
+            });
+          }
+        } catch (_) {}
+      }
+    }
+
+    return pairs;
+  }
+
+  const COMMON_KANJI_FALLBACK = [
+    ["今日", "きょう"], ["昨日", "きのう"], ["明日", "あした"], ["毎日", "まいにち"],
+    ["今週", "こんしゅう"], ["来週", "らいしゅう"], ["先週", "せんしゅう"],
+    ["今年", "ことし"], ["来年", "らいねん"], ["去年", "きょねん"],
+    ["時間", "じかん"], ["電話", "でんわ"], ["電車", "でんしゃ"], ["仕事", "しごと"],
+    ["会社", "かいしゃ"], ["先生", "せんせい"], ["学生", "がくせい"], ["友達", "ともだち"],
+    ["大丈夫", "だいじょうぶ"], ["本当", "ほんとう"], ["元気", "げんき"], ["天気", "てんき"],
+    ["私", "わたし"], ["僕", "ぼく"], ["彼", "かれ"], ["何", "なに"], ["今", "いま"],
+    ["人", "ひと"], ["方", "かた"], ["日", "ひ"], ["時", "じ"], ["分", "ふん"],
+    ["行", "い"], ["来", "き"], ["見", "み"], ["言", "い"], ["思", "おも"],
+    ["知", "し"], ["出", "で"], ["入", "はい"], ["買", "か"], ["書", "か"],
+    ["聞", "き"], ["聴", "き"], ["読", "よ"], ["飲", "の"], ["食", "た"],
+    ["話", "はな"], ["待", "ま"], ["持", "も"], ["帰", "かえ"], ["使", "つか"],
+    ["作", "つく"], ["撮", "と"], ["取", "と"], ["座", "すわ"], ["立", "た"],
+    ["寝", "ね"], ["起", "お"], ["開", "あ"], ["閉", "し"], ["忘", "わす"],
+    ["覚", "おぼ"], ["教", "おし"], ["借", "か"], ["貸", "か"], ["返", "かえ"],
+    ["送", "おく"], ["届", "とど"], ["決", "き"], ["調", "しら"], ["選", "えら"],
+    ["10", "じゅう"], ["１０", "じゅう"],
+    ["1", "いち"], ["１", "いち"], ["一", "いち"],
+    ["2", "に"], ["２", "に"], ["二", "に"],
+    ["3", "さん"], ["３", "さん"], ["三", "さん"],
+    ["4", "よん"], ["４", "よん"], ["四", "よん"],
+    ["5", "ご"], ["５", "ご"], ["五", "ご"],
+    ["6", "ろく"], ["６", "ろく"], ["六", "ろく"],
+    ["7", "なな"], ["７", "なな"], ["七", "なな"],
+    ["8", "はち"], ["８", "はち"], ["八", "はち"],
+    ["9", "きゅう"], ["９", "きゅう"], ["九", "きゅう"]
+  ];
+
+  function normalizeJapaneseToHira(rawText, q) {
+    let text = rawText.replace(/[、。！？!?.,\s「」『』（）()・]/g, "");
+
+    // 1. 先將題目詞塊 surface 與自動拆解出的漢字詞幹轉為平假名
     const replacements = [];
     q.chunks.forEach((ch) => {
-      const cleanRead = kataToHira(ch.reading.replace(/[＼\\／'/]/g, ""));
-      replacements.push([ch.surface, cleanRead]);
+      const cleanRead = kataToHira(
+        ch.reading.replace(/[＼\\／'/、。！？!?.,\s「」『』（）()・]/g, "")
+      );
+      extractKanjiReadingPairs(ch.surface, cleanRead).forEach((pair) => {
+        replacements.push(pair);
+      });
     });
 
     // 2. 加入題目額外允許的同音/異體漢字映射
     if (q.acceptedKanjiMap) {
       Object.entries(q.acceptedKanjiMap).forEach(([k, v]) => {
-        replacements.push([k, kataToHira(v.replace(/[＼\\／'/]/g, ""))]);
+        const cleanK = k.replace(/[、。！？!?.,\s「」『』（）()・]/g, "");
+        const cleanV = kataToHira(v.replace(/[＼\\／'/]/g, ""));
+        if (cleanK && cleanV) replacements.push([cleanK, cleanV]);
       });
     }
 
@@ -803,7 +918,15 @@
       }
     }
 
-    return kataToHira(text);
+    // 3. 若使用者講了題目以外的其他漢字（如講錯單字），以常用漢字表兜底轉為平假名
+    for (const [kanji, hira] of COMMON_KANJI_FALLBACK) {
+      if (text.includes(kanji)) {
+        text = text.split(kanji).join(hira);
+      }
+    }
+
+    // 去除可能混入的英文字母或雜訊符號，避免干擾假名拍數對齊
+    return kataToHira(text).replace(/[A-Za-z0-9_"'`~^|<>\[\]{}@#$%&*+=:;/?\\-]/g, "");
   }
 
   // 將平假名字串拆成拍 (Mora) 陣列，供序列對齊
@@ -860,7 +983,8 @@
     for (let i = 1; i <= m; i++) {
       for (let j = 1; j <= n; j++) {
         const match = isSameMora(spokenMoraList[i - 1], targetMoras[j - 1].hira);
-        const diagCost = dp[i - 1][j - 1] + (match ? 0 : 1.15);
+        // 替換成本設為 0.85 (< 插入/刪除 1.0)，確保講錯字時優先填入當前空格標紅字，而非變成格外的 +X 氣泡
+        const diagCost = dp[i - 1][j - 1] + (match ? 0 : 0.85);
         const upCost = dp[i - 1][j] + 1.0;
         const leftCost = dp[i][j - 1] + 1.0;
 
@@ -1005,22 +1129,33 @@
     }
   }
 
-  async function startAudioRecording() {
+  async function startAudioRecording(enableRestFallbackOnStop) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return false;
+      return null;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      state.activeMicStream = stream;
       state.recordedChunks = [];
       const recorder = new MediaRecorder(stream);
       state.mediaRecorder = recorder;
+      const questionAtStart = getCurrentQuestion();
 
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
       };
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (state.activeMicStream === stream) {
+          state.activeMicStream = null;
+        }
         if (state.recordedChunks.length > 0) {
           if (state.userAudioUrl) URL.revokeObjectURL(state.userAudioUrl);
           const mimeType = recorder.mimeType || "audio/webm";
@@ -1029,14 +1164,58 @@
           state.userAudioUrl = URL.createObjectURL(blob);
           els.btnReplayUser.disabled = false;
           els.btnCompareAB.disabled = false;
+
+          // 保底機制：若即時串流因網路阻擋未收到任何文字，錄音結束後自動用音檔極速補填空格
+          if (
+            enableRestFallbackOnStop &&
+            window.GeminiIntegration &&
+            window.GeminiIntegration.getConfig().apiKey
+          ) {
+            await new Promise((r) => setTimeout(r, 450));
+            if (
+              !state.lastRawTranscript &&
+              !state.isListening &&
+              getCurrentQuestion() === questionAtStart
+            ) {
+              els.micStatusText.textContent = "⏳ 正在辨識剛才的口說填入空格...";
+              try {
+                const fallbackText =
+                  await window.GeminiIntegration.transcribeAudioWithGemini(blob);
+                if (fallbackText && getCurrentQuestion() === questionAtStart) {
+                  evaluateTranscript(fallbackText);
+                  els.micStatusText.textContent = "已完成";
+                } else if (!state.lastRawTranscript) {
+                  els.micStatusText.textContent = "未偵測到清晰日文語音，請再試一次";
+                }
+              } catch (_) {
+                els.micStatusText.textContent = "錄音已完成（可點 Gemini 聽音批改）";
+              }
+            }
+          }
         }
       };
 
       recorder.start();
-      return true;
+      return stream;
     } catch (err) {
-      return false;
+      return null;
     }
+  }
+
+  function resetCurrentSpokenSlots() {
+    state.lastRawTranscript = "";
+    state.committedSpeechPrefix = "";
+    state.flatMoras.forEach((m) => {
+      m.spokenHit = false;
+      m.spokenWrong = null;
+      m.extraBefore = [];
+      m.extraAfter = [];
+    });
+    els.accuracyScore.textContent = "--%";
+    els.liveTranscript.textContent = "";
+    els.transcriptRow.classList.add("hidden");
+    els.diagnosticTip.classList.add("hidden");
+    renderKaraokeTrack();
   }
 
   function toggleListening() {
@@ -1047,63 +1226,230 @@
     }
   }
 
+  function startNativeSpeechRecognition({ onFatalError }) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return false;
+
+    const rec = new SpeechRec();
+    rec.lang = "ja-JP";
+    rec.interimResults = true;
+    rec.continuous = true;
+    state.recognition = rec;
+
+    let latestSessionFinal = "";
+    let fatalOccurred = false;
+
+    rec.onresult = (event) => {
+      let sessionFinal = "";
+      let sessionInterim = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const seg = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          sessionFinal += seg;
+        } else {
+          sessionInterim += seg;
+        }
+      }
+      latestSessionFinal = sessionFinal;
+      const fullText = state.committedSpeechPrefix + sessionFinal + sessionInterim;
+      if (fullText.trim()) {
+        evaluateTranscript(fullText);
+      }
+    };
+
+    rec.onerror = (event) => {
+      const err = event.error;
+      if (
+        err === "not-allowed" ||
+        err === "service-not-allowed" ||
+        err === "audio-capture" ||
+        err === "network"
+      ) {
+        fatalOccurred = true;
+        state.recognition = null;
+        if (typeof onFatalError === "function") {
+          onFatalError(err);
+        }
+      }
+    };
+
+    rec.onend = () => {
+      if (latestSessionFinal) {
+        state.committedSpeechPrefix += latestSessionFinal;
+        latestSessionFinal = "";
+      }
+      // 若使用者仍在口說中（只是短暫停頓換氣）且未發生錯誤，自動無縫續接辨識
+      if (state.isListening && !fatalOccurred && state.recognition === rec) {
+        try {
+          rec.start();
+          return;
+        } catch (_) {}
+      }
+      if (state.recognition === rec) {
+        state.recognition = null;
+      }
+    };
+
+    try {
+      rec.start();
+      return true;
+    } catch (err) {
+      state.recognition = null;
+      if (typeof onFatalError === "function") {
+        onFatalError("start-failed");
+      }
+      return false;
+    }
+  }
+
+  async function launchGeminiRealtimeStt(stream, sharedCtx) {
+    const GI = window.GeminiIntegration;
+    if (!GI || !GI.GeminiRealtimeTranscriber || !stream) return false;
+
+    if (state.realtimeTranscriber) {
+      state.realtimeTranscriber.abort();
+    }
+
+    const activeQuestion = getCurrentQuestion();
+    const transcriber = new GI.GeminiRealtimeTranscriber({
+      onTranscript: (liveText) => {
+        if (getCurrentQuestion() !== activeQuestion) return;
+        evaluateTranscript(liveText);
+      },
+      onStatus: (st) => {
+        if (st === "listening" && state.isListening) {
+          els.micStatusText.textContent = "🔴 即時聽寫填字中（請直接說日文）...";
+        }
+      },
+      onError: () => {}
+    });
+
+    state.realtimeTranscriber = transcriber;
+    try {
+      await transcriber.start(stream, sharedCtx);
+      return true;
+    } catch (_) {
+      if (state.realtimeTranscriber === transcriber) {
+        state.realtimeTranscriber.abort();
+        state.realtimeTranscriber = null;
+      }
+      return false;
+    }
+  }
+
   async function startListening() {
     stopKaraokePlayback();
+    if (state.realtimeTranscriber) {
+      state.realtimeTranscriber.abort();
+      state.realtimeTranscriber = null;
+    }
+
+    // 每次重新點擊口說錄音時清空本題舊填字，讓新開口的每一拍即時填入
+    resetCurrentSpokenSlots();
+
+    // 在點擊手勢同步解鎖 AudioContext，確保行動版瀏覽器音訊處理器 100% 正常觸發
+    const sharedCtx = ensureAudioCtx();
+
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    const GI = window.GeminiIntegration;
+    const hasGeminiKey = Boolean(GI && GI.getConfig().apiKey);
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     state.isListening = true;
     els.btnSpeak.classList.add("recording");
     els.btnSpeakLabel.textContent = "⏹ 停止錄音";
     els.micIndicator.classList.add("listening");
-    els.micStatusText.textContent = "🔴 錄音聆聽中...";
+    els.micStatusText.textContent = "🔴 即時聽寫填字中...";
 
-    // 1. 先啟動實體錄音（確保 Android Edge / Safari 就算不支援 SpeechRecognition 也能錄音給 Gemini 批改！）
-    const recOk = await startAudioRecording();
-
-    // 2. 再嘗試啟動即時語音辨識（若瀏覽器不支援或行動裝置麥克風衝突，不中斷實體錄音）
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRec) {
-      const rec = new SpeechRec();
-      rec.lang = "ja-JP";
-      rec.interimResults = true;
-      rec.continuous = true;
-      state.recognition = rec;
-
-      rec.onresult = (event) => {
-        let combined = "";
-        for (let i = 0; i < event.results.length; i++) {
-          combined += event.results[i][0].transcript;
-        }
-        evaluateTranscript(combined);
-      };
-
-      rec.onerror = (event) => {
-        if (event.error === "not-allowed" && !recOk) {
-          els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請允許麥克風或改用鍵盤輸入";
-          els.manualInputRow.classList.remove("hidden");
-          stopListening();
-        }
-      };
-
-      rec.onend = () => {
-        // 若實體錄音還在跑，不要因為 SpeechRecognition 自動結束就把錄音砍掉
-        state.recognition = null;
-        const recorderActive =
-          state.mediaRecorder && state.mediaRecorder.state === "recording";
-        if (state.isListening && !recorderActive) {
-          stopListening();
-        }
-      };
-
-      try {
-        rec.start();
-      } catch (_) {
-        state.recognition = null;
+    // 情境 A：行動裝置 + 已設定 Gemini API Key（徹底解決 Android Edge 無內建辨識 & Android 雙麥克風衝突！）
+    // 單一麥克風串流同時供應「錄音回放/AB比對/聽音批改」與「Gemini Live 即時串流填字」
+    if (isMobile && hasGeminiKey) {
+      els.micStatusText.textContent = "🟡 啟動即時聽寫中（可直接開口）...";
+      const stream = await startAudioRecording(true);
+      if (!stream) {
+        els.manualInputRow.classList.remove("hidden");
+        els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
+        stopListening();
+        return;
       }
-    } else if (!recOk) {
+      if (!state.isListening) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const wsOk = await launchGeminiRealtimeStt(stream, sharedCtx);
+      if (!wsOk && state.isListening) {
+        els.micStatusText.textContent = "🔴 錄音中（停止後將自動辨識填字）...";
+      }
+      return;
+    }
+
+    // 情境 B：行動裝置 + 尚未設定 Gemini API Key
+    // 必須在點擊手勢同步啟動 SpeechRecognition，且不可同時開 getUserMedia 以免 Android 搶麥克風鎖死！
+    if (isMobile && !hasGeminiKey) {
+      if (SpeechRec) {
+        const started = startNativeSpeechRecognition({
+          onFatalError: async (err) => {
+            if (!state.isListening) return;
+            // Android 版 Edge 雖有 webkitSpeechRecognition 介面卻會拋出 service-not-allowed / not-allowed
+            const fallbackStream = await startAudioRecording(false);
+            if (fallbackStream && state.isListening) {
+              els.micStatusText.textContent =
+                "⚠️ 此瀏覽器不支援內建即時聽寫（已開啟純錄音；點右上 🔑 Gemini API 設定免費 Key 即可即時填字，或改用 Chrome）";
+            } else {
+              els.manualInputRow.classList.remove("hidden");
+              els.micStatusText.textContent = `⚠️ 無法啟動語音辨識 (${err})，請檢查麥克風權限或點右上設定免費 Gemini API`;
+              stopListening();
+            }
+          }
+        });
+        if (started) return;
+      }
+
       els.manualInputRow.classList.remove("hidden");
       els.manualJapaneseInput.focus();
-      els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
+      els.micStatusText.textContent =
+        "⚠️ 此手機瀏覽器不支援內建語音辨識，請點右上「🔑 Gemini API」設定免費 Key 啟用即時填字，或用下方鍵盤輸入";
       stopListening();
+      return;
+    }
+
+    // 情境 C：桌面版瀏覽器（支援 SpeechRecognition 與 MediaRecorder 同步並行，失敗時自動無縫切換 Gemini 即時串流）
+    let nativeFailed = false;
+    if (SpeechRec) {
+      startNativeSpeechRecognition({
+        onFatalError: (err) => {
+          nativeFailed = true;
+          if (!state.isListening) return;
+          if (hasGeminiKey && state.activeMicStream) {
+            launchGeminiRealtimeStt(state.activeMicStream, sharedCtx);
+          } else if (err === "not-allowed") {
+            els.manualInputRow.classList.remove("hidden");
+            els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請允許麥克風或改用鍵盤輸入";
+            stopListening();
+          }
+        }
+      });
+    } else {
+      nativeFailed = true;
+    }
+
+    const stream = await startAudioRecording(hasGeminiKey);
+    if (!state.isListening) {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    if (nativeFailed) {
+      if (stream && hasGeminiKey) {
+        const wsOk = await launchGeminiRealtimeStt(stream, sharedCtx);
+        if (!wsOk && state.isListening) {
+          els.micStatusText.textContent = "🔴 錄音中（停止後將自動辨識填字）...";
+        }
+      } else if (!stream) {
+        els.manualInputRow.classList.remove("hidden");
+        els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
+        stopListening();
+      }
     }
   }
 
@@ -1115,16 +1461,25 @@
     els.micStatusText.textContent = state.lastRawTranscript ? "已完成" : "待命中";
 
     if (state.recognition) {
-      try {
-        state.recognition.stop();
-      } catch (_) {}
+      const rec = state.recognition;
       state.recognition = null;
+      try {
+        rec.stop();
+      } catch (_) {}
+    }
+
+    if (state.realtimeTranscriber) {
+      state.realtimeTranscriber.stopWithDrain();
+      state.realtimeTranscriber = null;
     }
 
     if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
       try {
         state.mediaRecorder.stop();
       } catch (_) {}
+    } else if (state.activeMicStream) {
+      state.activeMicStream.getTracks().forEach((t) => t.stop());
+      state.activeMicStream = null;
     }
   }
 
@@ -1530,10 +1885,10 @@
         els.btnGeminiSettings.click();
         return;
       }
-      // 若還在錄音中直接按批改，自動幫你先停止錄音並等待音檔封裝完成
+      // 若還在錄音中直接按批改，自動幫你先停止錄音並等待音檔與尾音文字封裝完成
       if (state.isListening) {
         stopListening();
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 500));
       }
       if (!state.lastAudioBlob && !state.lastRawTranscript) {
         alert("請先點上方「🎙️ 口說錄音」講完日文並按「⏹ 停止錄音」，再點「✨ Gemini 聽音批改」喔！");

@@ -446,10 +446,15 @@ ${customTopic ? `學習者特別要求：${customTopic}` : ""}
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.inputAudioCtx = new AudioCtx();
+      if (this.inputAudioCtx.state === "suspended") {
+        await this.inputAudioCtx.resume();
+      }
       const source = this.inputAudioCtx.createMediaStreamSource(stream);
 
-      // 4096 buffer 確保各瀏覽器穩定無卡頓
+      // 4096 buffer 確保各瀏覽器穩定無卡頓，並透過靜音節點避免回授
       const processor = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
+      const muteGain = this.inputAudioCtx.createGain();
+      muteGain.gain.value = 0;
       this.processorNode = processor;
 
       processor.onaudioprocess = (e) => {
@@ -478,7 +483,8 @@ ${customTopic ? `學習者特別要求：${customTopic}` : ""}
       };
 
       source.connect(processor);
-      processor.connect(this.inputAudioCtx.destination);
+      processor.connect(muteGain);
+      muteGain.connect(this.inputAudioCtx.destination);
     }
 
     _enqueuePcm24k(base64Data) {
@@ -579,12 +585,429 @@ ${customTopic ? `學習者特別要求：${customTopic}` : ""}
     }
   }
 
+  // ==================== 即時串流語音轉文字引擎 (解決 Android Edge/Chrome 麥克風衝突與無即時辨識問題) ====================
+  let transcribeModelUnsupported = false;
+
+  class GeminiRealtimeTranscriber {
+    constructor({ onTranscript, onStatus, onError }) {
+      this.onTranscript = onTranscript || (() => {});
+      this.onStatus = onStatus || (() => {});
+      this.onError = onError || (() => {});
+
+      this.ws = null;
+      this.isReady = false;
+      this.isStopping = false;
+      this.aborted = false;
+
+      this.audioCtx = null;
+      this.ownsAudioCtx = false;
+      this.sourceNode = null;
+      this.processorNode = null;
+      this.muteGain = null;
+
+      // 連線握手期間的音訊緩衝（確保按下錄音立刻開口的第 1 個音節也不漏接）
+      this.pendingChunks = [];
+      this.maxPendingChunks = 120; // 約 5 秒緩衝
+
+      // 串流文字狀態機（同時相容 interim+final 與增量 delta 兩種協定）
+      this.finalizedTurnsText = "";
+      this.currentTurnCommitted = "";
+      this.interimText = "";
+      this.modelTurnText = "";
+      this.sawInterimField = false;
+      this.sawInputTranscriptionField = false;
+    }
+
+    getCurrentText() {
+      if (this.sawInputTranscriptionField || this.sawInterimField) {
+        return (this.finalizedTurnsText + this.currentTurnCommitted + this.interimText).trim();
+      }
+      return this.modelTurnText.trim();
+    }
+
+    async start(stream, sharedAudioCtx) {
+      const cfg = getConfig();
+      if (!cfg.apiKey || !stream) {
+        throw new Error("缺少 API Key 或麥克風音訊串流");
+      }
+
+      this.aborted = false;
+      this.isStopping = false;
+      this.pendingChunks = [];
+
+      // 1. 立即掛載 PCM 擷取並寫入 pendingChunks，0 毫秒起就開始收音
+      await this._attachStreamCapture(stream, sharedAudioCtx);
+
+      // 2. 優先連線低延遲即時聽寫模型 gemini-transcribe-live-1，若不支援自動無縫切換至 gemini-live-1
+      const preferDedicated = !transcribeModelUnsupported;
+      try {
+        await this._connectSocket(cfg, preferDedicated);
+      } catch (err) {
+        if (this.aborted) return;
+        if (preferDedicated) {
+          transcribeModelUnsupported = true;
+          await this._connectSocket(cfg, false);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    async _attachStreamCapture(stream, sharedAudioCtx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (sharedAudioCtx && sharedAudioCtx.state !== "closed") {
+        this.audioCtx = sharedAudioCtx;
+        this.ownsAudioCtx = false;
+      } else {
+        this.audioCtx = new AudioCtx();
+        this.ownsAudioCtx = true;
+      }
+
+      if (this.audioCtx.state === "suspended") {
+        try {
+          await this.audioCtx.resume();
+        } catch (_) {}
+      }
+
+      const source = this.audioCtx.createMediaStreamSource(stream);
+      // 2048 samples @ 48kHz ≈ 42.6ms 極低延遲串流幀
+      const processor = this.audioCtx.createScriptProcessor(2048, 1, 1);
+      const muteGain = this.audioCtx.createGain();
+      muteGain.gain.value = 0;
+
+      this.sourceNode = source;
+      this.processorNode = processor;
+      this.muteGain = muteGain;
+
+      processor.onaudioprocess = (e) => {
+        if (this.aborted || this.isStopping) return;
+        const floatData = e.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleFloat32ToInt16(floatData, this.audioCtx.sampleRate, 16000);
+        const b64 = arrayBufferToBase64(pcm16.buffer);
+
+        if (this.isReady && this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this._sendPcmBase64(b64);
+        } else {
+          if (this.pendingChunks.length >= this.maxPendingChunks) {
+            this.pendingChunks.shift();
+          }
+          this.pendingChunks.push(b64);
+        }
+      };
+
+      source.connect(processor);
+      processor.connect(muteGain);
+      muteGain.connect(this.audioCtx.destination);
+    }
+
+    _sendPcmBase64(b64) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      this.ws.send(
+        JSON.stringify({
+          realtimeInput: {
+            mediaChunks: [
+              {
+                mimeType: "audio/pcm;rate=16000",
+                data: b64
+              }
+            ]
+          }
+        })
+      );
+    }
+
+    _connectSocket(cfg, useDedicatedTranscribeModel) {
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
+        cfg.apiKey
+      )}`;
+
+      return new Promise((resolve, reject) => {
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
+        this.isReady = false;
+        let settled = false;
+
+        const handshakeTimer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try {
+              ws.close();
+            } catch (_) {}
+            reject(new Error("即時語音連線逾時"));
+          }
+        }, 2600);
+
+        ws.onopen = () => {
+          const setupPayload = useDedicatedTranscribeModel
+            ? {
+                setup: {
+                  model: "models/gemini-transcribe-live-1",
+                  generationConfig: {
+                    responseModalities: ["TEXT"]
+                  },
+                  inputAudioTranscription: {
+                    languageCodes: ["ja-JP"]
+                  },
+                  systemInstruction: {
+                    parts: [
+                      {
+                        text: "You are a strict verbatim Japanese (ja-JP) speech-to-text transcriber. Transcribe incoming spoken Japanese audio into Japanese text verbatim, preserving exact verb conjugations and particles spoken without auto-correcting grammar mistakes. Output only the Japanese transcript."
+                      }
+                    ]
+                  }
+                }
+              }
+            : {
+                setup: {
+                  model: `models/${cfg.liveModel}`,
+                  generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: { voiceName: "Aoede" }
+                      }
+                    }
+                  },
+                  inputAudioTranscription: {},
+                  systemInstruction: {
+                    parts: [
+                      {
+                        text: "You are a silent listener for JLPT Japanese speaking practice (日本語). Listen silently while the user speaks Japanese. When a turn ends, reply only with 'はい'."
+                      }
+                    ]
+                  }
+                }
+              };
+
+          ws.send(JSON.stringify(setupPayload));
+        };
+
+        ws.onmessage = async (event) => {
+          if (this.aborted) return;
+          try {
+            const raw =
+              event.data instanceof Blob ? await event.data.text() : String(event.data);
+            const msg = JSON.parse(raw);
+
+            if (msg.setupComplete) {
+              clearTimeout(handshakeTimer);
+              this.isReady = true;
+              // 立即把握手期間已說出的音訊送出
+              while (this.pendingChunks.length > 0 && ws.readyState === WebSocket.OPEN) {
+                this._sendPcmBase64(this.pendingChunks.shift());
+              }
+              this.onStatus("listening");
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+              return;
+            }
+
+            const sc = msg.serverContent;
+            if (!sc) return;
+
+            let updated = false;
+
+            if (sc.interimInputTranscription && typeof sc.interimInputTranscription.text === "string") {
+              this.sawInterimField = true;
+              this.interimText = sc.interimInputTranscription.text;
+              updated = true;
+            }
+
+            if (sc.inputTranscription && typeof sc.inputTranscription.text === "string") {
+              this.sawInputTranscriptionField = true;
+              const incoming = sc.inputTranscription.text;
+              if (
+                !this.sawInterimField &&
+                this.currentTurnCommitted.length >= 2 &&
+                incoming.length > this.currentTurnCommitted.length &&
+                incoming.startsWith(this.currentTurnCommitted)
+              ) {
+                this.currentTurnCommitted = incoming;
+              } else {
+                this.currentTurnCommitted += incoming;
+              }
+              this.interimText = "";
+              updated = true;
+            }
+
+            if (
+              useDedicatedTranscribeModel &&
+              !this.sawInputTranscriptionField &&
+              !this.sawInterimField &&
+              sc.modelTurn &&
+              Array.isArray(sc.modelTurn.parts)
+            ) {
+              for (const part of sc.modelTurn.parts) {
+                if (part.text) {
+                  this.modelTurnText += part.text;
+                  updated = true;
+                }
+              }
+            }
+
+            if (sc.turnComplete) {
+              if (this.currentTurnCommitted) {
+                this.finalizedTurnsText += this.currentTurnCommitted;
+                this.currentTurnCommitted = "";
+              }
+              if (this.interimText) {
+                this.finalizedTurnsText += this.interimText;
+                this.interimText = "";
+              }
+            }
+
+            if (updated) {
+              const liveText = this.getCurrentText();
+              if (liveText) {
+                this.onTranscript(liveText);
+              }
+            }
+          } catch (_) {}
+        };
+
+        ws.onerror = () => {
+          clearTimeout(handshakeTimer);
+          if (!settled) {
+            settled = true;
+            reject(new Error("即時語音 WebSocket 連線失敗"));
+          } else if (!this.isStopping && !this.aborted) {
+            this.onError("即時語音連線中斷");
+          }
+        };
+
+        ws.onclose = (ev) => {
+          clearTimeout(handshakeTimer);
+          this.isReady = false;
+          if (!settled) {
+            settled = true;
+            reject(new Error(`WebSocket closed (${ev.code})`));
+          }
+        };
+      });
+    }
+
+    _detachAudioNodes() {
+      if (this.processorNode) {
+        try {
+          this.processorNode.onaudioprocess = null;
+          this.processorNode.disconnect();
+        } catch (_) {}
+        this.processorNode = null;
+      }
+      if (this.sourceNode) {
+        try {
+          this.sourceNode.disconnect();
+        } catch (_) {}
+        this.sourceNode = null;
+      }
+      if (this.muteGain) {
+        try {
+          this.muteGain.disconnect();
+        } catch (_) {}
+        this.muteGain = null;
+      }
+      if (this.ownsAudioCtx && this.audioCtx) {
+        try {
+          this.audioCtx.close();
+        } catch (_) {}
+      }
+      this.audioCtx = null;
+    }
+
+    // 停止收音並送出短暫靜音幀促發尾音結算，保留 650ms 接收最後一個音節
+    stopWithDrain() {
+      if (this.aborted || this.isStopping) return;
+      this.isStopping = true;
+      this._detachAudioNodes();
+
+      if (this.isReady && this.ws && this.ws.readyState === WebSocket.OPEN) {
+        const silentPcm = new Int16Array(1600); // 100ms 16kHz silence
+        const silentB64 = arrayBufferToBase64(silentPcm.buffer);
+        for (let k = 0; k < 3; k++) {
+          this._sendPcmBase64(silentB64);
+        }
+        const closingWs = this.ws;
+        setTimeout(() => {
+          try {
+            closingWs.close();
+          } catch (_) {}
+        }, 650);
+        this.ws = null;
+        this.isReady = false;
+      } else {
+        this.abort();
+      }
+    }
+
+    abort() {
+      this.aborted = true;
+      this.isStopping = true;
+      this.isReady = false;
+      this.pendingChunks = [];
+      this._detachAudioNodes();
+      if (this.ws) {
+        try {
+          this.ws.onclose = null;
+          this.ws.onerror = null;
+          this.ws.onmessage = null;
+          this.ws.close();
+        } catch (_) {}
+        this.ws = null;
+      }
+    }
+  }
+
+  // 備援單次極速轉寫（當瀏覽器不支援 Web Speech 且 WebSocket 被網路阻擋時，錄完自動補填空格）
+  async function transcribeAudioWithGemini(audioBlob) {
+    const cfg = getConfig();
+    if (!cfg.apiKey || !audioBlob || audioBlob.size === 0) return "";
+
+    const base64Audio = await blobToBase64(audioBlob);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      cfg.restModel
+    )}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: "請將這段日文口說音訊逐字轉寫為日文平假名（務必保留說話者實際發音的助詞或動詞變化錯誤，絕對不要自動修正文法；若無日文語音請回傳空字串；只輸出純平假名，不要任何標點符號、空格或說明）。"
+              },
+              {
+                inline_data: {
+                  mime_type: audioBlob.type || "audio/webm",
+                  data: base64Audio
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig: { temperature: 0.0 }
+      })
+    });
+
+    if (!res.ok) return "";
+    const data = await res.json();
+    return (
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || ""
+    ).trim();
+  }
+
   window.GeminiIntegration = {
     getConfig,
     saveConfig,
     clearApiKey,
     gradeRecordingWithGemini,
     generateQuestionsWithGemini,
+    transcribeAudioWithGemini,
+    GeminiRealtimeTranscriber,
     GeminiLiveCoach
   };
 })();
