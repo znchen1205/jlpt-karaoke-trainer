@@ -113,6 +113,10 @@
 
     // 語音辨識與錄音
     isListening: false,
+    hasRecordedAttempt: false,
+    isPlayingUserAudio: false,
+    isComparingAB: false,
+    abCompareTimer: null,
     recognition: null,
     mediaRecorder: null,
     activeMicStream: null,
@@ -135,6 +139,10 @@
 
   // ==================== DOM 參照 ====================
   const els = {
+    btnFilterToggle: document.getElementById("btnFilterToggle"),
+    filterSummaryText: document.getElementById("filterSummaryText"),
+    filterDrawer: document.getElementById("filterDrawer"),
+    promptBox: document.getElementById("promptBox"),
     levelFilters: document.getElementById("levelFilters"),
     categoryFilters: document.getElementById("categoryFilters"),
     questionBadges: document.getElementById("questionBadges"),
@@ -156,6 +164,7 @@
     diagnosticTip: document.getElementById("diagnosticTip"),
     manualInputRow: document.getElementById("manualInputRow"),
     manualJapaneseInput: document.getElementById("manualJapaneseInput"),
+    postRecordBar: document.getElementById("postRecordBar"),
     btnPrev: document.getElementById("btnPrev"),
     btnNext: document.getElementById("btnNext"),
     btnSpeak: document.getElementById("btnSpeak"),
@@ -164,6 +173,7 @@
     btnPlayLabel: document.getElementById("btnPlayLabel"),
     btnReplayUser: document.getElementById("btnReplayUser"),
     btnCompareAB: document.getElementById("btnCompareAB"),
+    btnRedoQuestion: document.getElementById("btnRedoQuestion"),
     speedSelect: document.getElementById("speedSelect"),
     voiceSelect: document.getElementById("voiceSelect"),
     chkCountIn: document.getElementById("chkCountIn"),
@@ -283,6 +293,10 @@
       btn.innerHTML = `${CAT_LABELS[cat] || cat}<span class="chip-count">${count}</span>`;
       btn.classList.toggle("empty-cat", count === 0);
     });
+
+    if (els.filterSummaryText) {
+      els.filterSummaryText.textContent = `${LEVEL_LABELS[state.levelFilter] || state.levelFilter}・${CAT_LABELS[state.catFilter] || state.catFilter}`;
+    }
   }
 
   function applyFilters(preserveQuestionId) {
@@ -321,13 +335,20 @@
     return state.filteredQuestions[state.currentIndex];
   }
 
+  function updatePostRecordBarVisibility() {
+    if (!els.postRecordBar) return;
+    const show = !state.isListening && state.hasRecordedAttempt;
+    els.postRecordBar.classList.toggle("hidden", !show);
+  }
+
   function loadCurrentQuestion() {
     stopKaraokePlayback();
+    stopUserAudioPlayback();
     if (state.realtimeTranscriber) {
       state.realtimeTranscriber.abort();
       state.realtimeTranscriber = null;
     }
-    stopListening();
+    stopListening(false);
 
     const q = getCurrentQuestion();
     if (!q) return;
@@ -337,6 +358,7 @@
     state.peekedChunks.clear();
     state.showGrammarHint = false;
     state.completedCurrent = false;
+    state.hasRecordedAttempt = false;
     els.btnGrammarHint.classList.remove("active");
     els.grammarHintDrawer.classList.add("hidden");
     els.diagnosticTip.classList.add("hidden");
@@ -345,6 +367,7 @@
     els.micStatusText.textContent = "待命中";
     els.liveTranscript.textContent = "";
     els.transcriptRow.classList.add("hidden");
+    updatePostRecordBarVisibility();
 
     // 清除上一題錄音與 AI 批改卡
     if (state.userAudioUrl) {
@@ -364,7 +387,7 @@
       <span class="badge badge-cat">${q.categoryLabel}</span>
       <span class="badge badge-target">${gpLabel}</span>
     `;
-    els.questionCounter.textContent = `${state.currentIndex + 1} / ${state.filteredQuestions.length}`;
+    els.questionCounter.textContent = `${state.currentIndex + 1}/${state.filteredQuestions.length}`;
     els.chinesePrompt.textContent = q.zh;
 
     els.hintGrammarText.textContent = q.grammarHint || "注意動詞時態與助詞接續。";
@@ -586,6 +609,24 @@
       chunkEl.appendChild(kanjiSub);
       els.karaokeTrack.appendChild(chunkEl);
     });
+
+    // 錄音進行中時，在句尾最後一個詞塊旁直接顯示「⏹ 停止錄音」鍵（按 pointerdown 即刻觸發，不受即時重繪影響）
+    if (state.isListening) {
+      const stopTile = document.createElement("button");
+      stopTile.type = "button";
+      stopTile.id = "btnStopAtEnd";
+      stopTile.className = "sentence-end-stop-btn";
+      stopTile.innerHTML = "<span>⏹</span><span>停止錄音</span>";
+      stopTile.title = "說完句尾點此停止錄音，展開回放、AB比對、AI批改與重做";
+      const handleStopTrigger = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        stopListening(true);
+      };
+      stopTile.addEventListener("pointerdown", handleStopTrigger);
+      stopTile.addEventListener("click", handleStopTrigger);
+      els.karaokeTrack.appendChild(stopTile);
+    }
   }
 
   // ==================== 卡拉OK TTS 領唱與滾動高亮 ====================
@@ -645,24 +686,31 @@
     els.countInBanner.classList.add("hidden");
     els.karaokeTrack.classList.remove("karaoke-playing");
     state.isPlayingKaraoke = false;
-    els.btnPlayLabel.textContent = "領唱跟讀";
+    els.btnPlayLabel.textContent = "導讀";
+    if (state.isComparingAB) {
+      state.isComparingAB = false;
+      els.btnCompareAB.textContent = "⚖️ AB比對";
+      els.btnCompareAB.classList.remove("playing-active");
+    }
     clearKaraokeSingingClasses();
   }
 
-  function startKaraokePlayback(withCountIn) {
+  function startKaraokePlayback(withCountIn, keepABFlag) {
     if (state.isPlayingKaraoke) {
       stopKaraokePlayback();
       return;
     }
-    stopListening();
+    stopUserAudioPlayback(keepABFlag);
+    if (state.isListening) {
+      stopListening(true);
+    }
 
-    // 若使用者處於盲說模式按下卡拉OK跟唱，暫時揭曉軌道方便邊看邊跟唱
     const q = getCurrentQuestion();
     if (!q) return;
 
     state.isPlayingKaraoke = true;
     els.karaokeTrack.classList.add("karaoke-playing");
-    els.btnPlayLabel.textContent = "⏹ 停止領唱";
+    els.btnPlayLabel.textContent = "停止";
 
     const useCountIn = withCountIn && els.chkCountIn.checked;
     const rate = parseFloat(els.speedSelect.value) || 0.85;
@@ -1123,7 +1171,7 @@
       state.streak++;
       state.doneIds.add(q.id);
       saveDoneIds(state.doneIds);
-      els.streakBadge.textContent = `🔥 連續完成 ${state.streak} 題`;
+      els.streakBadge.textContent = `🔥${state.streak}`;
       playSuccessChime();
       updateAnalysisVisibility();
     }
@@ -1220,7 +1268,7 @@
 
   function toggleListening() {
     if (state.isListening) {
-      stopListening();
+      stopListening(true);
     } else {
       startListening();
     }
@@ -1339,12 +1387,16 @@
 
   async function startListening() {
     stopKaraokePlayback();
+    stopUserAudioPlayback();
     if (state.realtimeTranscriber) {
       state.realtimeTranscriber.abort();
       state.realtimeTranscriber = null;
     }
 
-    // 每次重新點擊口說錄音時清空本題舊填字，讓新開口的每一拍即時填入
+    // 開始新一輪錄音時隱藏檢討列，並清空本題舊填字
+    state.hasRecordedAttempt = false;
+    state.isListening = true;
+    updatePostRecordBarVisibility();
     resetCurrentSpokenSlots();
 
     // 在點擊手勢同步解鎖 AudioContext，確保行動版瀏覽器音訊處理器 100% 正常觸發
@@ -1355,21 +1407,19 @@
     const hasGeminiKey = Boolean(GI && GI.getConfig().apiKey);
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    state.isListening = true;
     els.btnSpeak.classList.add("recording");
-    els.btnSpeakLabel.textContent = "⏹ 停止錄音";
+    els.btnSpeakLabel.textContent = "停止";
     els.micIndicator.classList.add("listening");
     els.micStatusText.textContent = "🔴 即時聽寫填字中...";
 
-    // 情境 A：行動裝置 + 已設定 Gemini API Key（徹底解決 Android Edge 無內建辨識 & Android 雙麥克風衝突！）
-    // 單一麥克風串流同時供應「錄音回放/AB比對/聽音批改」與「Gemini Live 即時串流填字」
+    // 情境 A：行動裝置 + 已設定 Gemini API Key
     if (isMobile && hasGeminiKey) {
       els.micStatusText.textContent = "🟡 啟動即時聽寫中（可直接開口）...";
       const stream = await startAudioRecording(true);
       if (!stream) {
         els.manualInputRow.classList.remove("hidden");
         els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
-        stopListening();
+        stopListening(false);
         return;
       }
       if (!state.isListening) {
@@ -1378,27 +1428,25 @@
       }
       const wsOk = await launchGeminiRealtimeStt(stream, sharedCtx);
       if (!wsOk && state.isListening) {
-        els.micStatusText.textContent = "🔴 錄音中（停止後將自動辨識填字）...";
+        els.micStatusText.textContent = "🔴 錄音中（按句尾停止後自動填字）...";
       }
       return;
     }
 
     // 情境 B：行動裝置 + 尚未設定 Gemini API Key
-    // 必須在點擊手勢同步啟動 SpeechRecognition，且不可同時開 getUserMedia 以免 Android 搶麥克風鎖死！
     if (isMobile && !hasGeminiKey) {
       if (SpeechRec) {
         const started = startNativeSpeechRecognition({
           onFatalError: async (err) => {
             if (!state.isListening) return;
-            // Android 版 Edge 雖有 webkitSpeechRecognition 介面卻會拋出 service-not-allowed / not-allowed
             const fallbackStream = await startAudioRecording(false);
             if (fallbackStream && state.isListening) {
               els.micStatusText.textContent =
-                "⚠️ 此瀏覽器不支援內建即時聽寫（已開啟純錄音；點右上 🔑 Gemini API 設定免費 Key 即可即時填字，或改用 Chrome）";
+                "⚠️ 此瀏覽器不支援內建聽寫（已開啟純錄音；點右上 ⚙️ 設定免費 API Key 即可即時填字）";
             } else {
               els.manualInputRow.classList.remove("hidden");
-              els.micStatusText.textContent = `⚠️ 無法啟動語音辨識 (${err})，請檢查麥克風權限或點右上設定免費 Gemini API`;
-              stopListening();
+              els.micStatusText.textContent = `⚠️ 無法啟動語音辨識 (${err})，請檢查權限或點右上 ⚙️ 設定免費 Gemini API`;
+              stopListening(false);
             }
           }
         });
@@ -1408,12 +1456,12 @@
       els.manualInputRow.classList.remove("hidden");
       els.manualJapaneseInput.focus();
       els.micStatusText.textContent =
-        "⚠️ 此手機瀏覽器不支援內建語音辨識，請點右上「🔑 Gemini API」設定免費 Key 啟用即時填字，或用下方鍵盤輸入";
-      stopListening();
+        "⚠️ 請點右上「⚙️」設定免費 Gemini API Key 啟用即時填字，或用鍵盤輸入";
+      stopListening(false);
       return;
     }
 
-    // 情境 C：桌面版瀏覽器（支援 SpeechRecognition 與 MediaRecorder 同步並行，失敗時自動無縫切換 Gemini 即時串流）
+    // 情境 C：桌面版瀏覽器
     let nativeFailed = false;
     if (SpeechRec) {
       startNativeSpeechRecognition({
@@ -1425,7 +1473,7 @@
           } else if (err === "not-allowed") {
             els.manualInputRow.classList.remove("hidden");
             els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請允許麥克風或改用鍵盤輸入";
-            stopListening();
+            stopListening(false);
           }
         }
       });
@@ -1443,22 +1491,31 @@
       if (stream && hasGeminiKey) {
         const wsOk = await launchGeminiRealtimeStt(stream, sharedCtx);
         if (!wsOk && state.isListening) {
-          els.micStatusText.textContent = "🔴 錄音中（停止後將自動辨識填字）...";
+          els.micStatusText.textContent = "🔴 錄音中（按句尾停止後自動填字）...";
         }
       } else if (!stream) {
         els.manualInputRow.classList.remove("hidden");
         els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
-        stopListening();
+        stopListening(false);
       }
     }
   }
 
-  function stopListening() {
+  function stopListening(markAttemptFinished) {
+    const wasListening = state.isListening;
     state.isListening = false;
+    if (markAttemptFinished && wasListening) {
+      state.hasRecordedAttempt = true;
+    }
+
     els.btnSpeak.classList.remove("recording");
-    els.btnSpeakLabel.textContent = "口說錄音";
+    els.btnSpeakLabel.textContent = "口說";
     els.micIndicator.classList.remove("listening");
-    els.micStatusText.textContent = state.lastRawTranscript ? "已完成" : "待命中";
+    els.micStatusText.textContent = state.lastRawTranscript
+      ? "已完成"
+      : state.hasRecordedAttempt
+        ? "錄音完成"
+        : "待命中";
 
     if (state.recognition) {
       const rec = state.recognition;
@@ -1481,36 +1538,175 @@
       state.activeMicStream.getTracks().forEach((t) => t.stop());
       state.activeMicStream = null;
     }
+
+    renderKaraokeTrack();
+    updatePostRecordBarVisibility();
   }
 
-  function playUserRecording(onEndedCallback) {
-    if (!state.userAudioUrl) return;
-    stopKaraokePlayback();
-    if (state.userAudioEl) {
-      state.userAudioEl.pause();
+  function stopUserAudioPlayback(keepABFlag) {
+    if (state.abCompareTimer) {
+      clearTimeout(state.abCompareTimer);
+      state.abCompareTimer = null;
     }
+    if (state.userAudioEl) {
+      try {
+        state.userAudioEl.onended = null;
+        state.userAudioEl.onerror = null;
+        state.userAudioEl.pause();
+        state.userAudioEl.currentTime = 0;
+      } catch (_) {}
+      state.userAudioEl = null;
+    }
+    state.isPlayingUserAudio = false;
+    els.btnReplayUser.textContent = "🔁 回放";
+    els.btnReplayUser.classList.remove("playing-active");
+
+    if (!keepABFlag) {
+      state.isComparingAB = false;
+      els.btnCompareAB.textContent = "⚖️ AB比對";
+      els.btnCompareAB.classList.remove("playing-active");
+    }
+  }
+
+  function redoCurrentQuestion() {
+    stopKaraokePlayback();
+    stopUserAudioPlayback();
+    if (state.isListening) {
+      stopListening(false);
+    }
+    if (state.userAudioUrl) {
+      URL.revokeObjectURL(state.userAudioUrl);
+      state.userAudioUrl = null;
+    }
+    state.lastAudioBlob = null;
+    state.hasRecordedAttempt = false;
+    state.completedCurrent = false;
+    state.revealedCurrent = false;
+    state.peekedChunks.clear();
+    els.btnReplayUser.disabled = true;
+    els.btnCompareAB.disabled = true;
+    els.geminiGradeCard.classList.add("hidden");
+    resetCurrentSpokenSlots();
+    updateAnalysisVisibility();
+    updatePostRecordBarVisibility();
+    els.micStatusText.textContent = "已重置，點「🎙️ 口說」重新挑戰";
+  }
+
+  function playUserRecording(onEndedCallback, isPartOfAB) {
+    if (!state.userAudioUrl) return;
+
+    // 若單純點「🔁 回放」時正在回放，則切換為停止
+    if (!isPartOfAB && state.isPlayingUserAudio && !state.isComparingAB) {
+      stopUserAudioPlayback();
+      els.micStatusText.textContent = "已停止回放";
+      return;
+    }
+
+    stopKaraokePlayback();
+    stopUserAudioPlayback(isPartOfAB);
+    ensureAudioCtx();
+
     const audio = new Audio(state.userAudioUrl);
     state.userAudioEl = audio;
-    els.micStatusText.textContent = "👂 正在回放你剛剛說的日文錄音...";
+    state.isPlayingUserAudio = true;
+
+    if (isPartOfAB) {
+      els.micStatusText.textContent = "🅰️ [A段] 正在播放你的錄音（聽聽看自己的高低起伏）...";
+    } else {
+      els.btnReplayUser.textContent = "⏹ 停止";
+      els.btnReplayUser.classList.add("playing-active");
+      els.micStatusText.textContent = "👂 正在回放你的日文錄音...";
+    }
+
     audio.onended = () => {
-      els.micStatusText.textContent = "錄音回放完畢";
-      if (typeof onEndedCallback === "function") onEndedCallback();
+      state.isPlayingUserAudio = false;
+      state.userAudioEl = null;
+      els.btnReplayUser.textContent = "🔁 回放";
+      els.btnReplayUser.classList.remove("playing-active");
+      if (typeof onEndedCallback === "function") {
+        onEndedCallback();
+      } else {
+        els.micStatusText.textContent = "回放完畢";
+      }
     };
-    audio.play();
+
+    audio.onerror = () => {
+      stopUserAudioPlayback();
+      els.micStatusText.textContent = "⚠️ 錄音回放失敗，請重新錄製一次";
+    };
+
+    audio.play().catch(() => {
+      stopUserAudioPlayback();
+      els.micStatusText.textContent = "⚠️ 瀏覽器阻擋音訊播放，請再點一次";
+    });
   }
 
   function compareAB() {
     if (!state.userAudioUrl) return;
+
+    // 若已在 AB 比對播放中，再按一次即可隨時停止
+    if (state.isComparingAB) {
+      stopUserAudioPlayback();
+      stopKaraokePlayback();
+      els.micStatusText.textContent = "已停止 AB 比對";
+      return;
+    }
+
+    // 關鍵行動版修復：趁點擊手勢有效時預先喚醒 Web Speech TTS 引擎，避免幾秒後 A 段播完接 B 段時被手機瀏覽器靜音攔截！
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const unlockUtter = new SpeechSynthesisUtterance("");
+        unlockUtter.volume = 0;
+        window.speechSynthesis.speak(unlockUtter);
+      } catch (_) {}
+    }
+
+    state.isComparingAB = true;
+    els.btnCompareAB.textContent = "⏹ 停止";
+    els.btnCompareAB.classList.add("playing-active");
+
     playUserRecording(() => {
-      els.micStatusText.textContent = "🎶 接著播放標準日文重音軌，請注意高低起伏差異！";
-      setTimeout(() => {
-        startKaraokePlayback(false);
-      }, 300);
-    });
+      if (!state.isComparingAB) return;
+      els.micStatusText.textContent = "🅱️ [B段] 標準重音導讀比對中（對照藍色高低線與 ↘ 下降點）！";
+      state.abCompareTimer = setTimeout(() => {
+        state.abCompareTimer = null;
+        if (!state.isComparingAB) return;
+        startKaraokePlayback(false, true);
+      }, 280);
+    }, true);
   }
 
   // ==================== 事件綁定 ====================
+  function setMobileFilterDrawerOpen(open) {
+    if (!els.filterDrawer || !els.btnFilterToggle) return;
+    els.filterDrawer.classList.toggle("mobile-collapsed", !open);
+    els.btnFilterToggle.classList.toggle("open", open);
+    els.btnFilterToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
   function bindEvents() {
+    // 行動版頂部篩選抽屜開關（點擊外部自動收起）
+    if (els.btnFilterToggle) {
+      els.btnFilterToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isClosed = els.filterDrawer.classList.contains("mobile-collapsed");
+        setMobileFilterDrawerOpen(isClosed);
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (
+        window.innerWidth < 900 &&
+        els.filterDrawer &&
+        !els.filterDrawer.classList.contains("mobile-collapsed") &&
+        !els.filterDrawer.contains(e.target) &&
+        !els.btnFilterToggle.contains(e.target)
+      ) {
+        setMobileFilterDrawerOpen(false);
+      }
+    });
+
     // 級別篩選
     els.levelFilters.addEventListener("click", (e) => {
       const btn = e.target.closest(".chip");
@@ -1553,11 +1749,43 @@
       els.grammarHintDrawer.classList.toggle("hidden", !state.showGrammarHint);
     });
 
-    // 主控制列
+    // 主控制列與檢討列
     els.btnSpeak.addEventListener("click", toggleListening);
     els.btnPlayKaraoke.addEventListener("click", () => startKaraokePlayback(true));
-    els.btnReplayUser.addEventListener("click", () => playUserRecording(null));
+    els.btnReplayUser.addEventListener("click", () => playUserRecording(null, false));
     els.btnCompareAB.addEventListener("click", compareAB);
+    els.btnRedoQuestion.addEventListener("click", redoCurrentQuestion);
+
+    // 題目卡支援手機左右滑動快速換題
+    if (els.promptBox) {
+      let touchStartX = null;
+      let touchStartY = null;
+      els.promptBox.addEventListener(
+        "touchstart",
+        (e) => {
+          if (e.touches.length === 1) {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+          }
+        },
+        { passive: true }
+      );
+      els.promptBox.addEventListener(
+        "touchend",
+        (e) => {
+          if (touchStartX === null || e.changedTouches.length === 0) return;
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = e.changedTouches[0].clientY - touchStartY;
+          touchStartX = null;
+          touchStartY = null;
+          if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+            if (dx < 0) els.btnNext.click();
+            else els.btnPrev.click();
+          }
+        },
+        { passive: true }
+      );
+    }
 
     els.btnPrev.addEventListener("click", () => {
       state.currentIndex =
@@ -1573,6 +1801,7 @@
 
     // 輔助鍵盤輸入
     els.btnToggleManual.addEventListener("click", () => {
+      setMobileFilterDrawerOpen(false);
       els.manualInputRow.classList.toggle("hidden");
       if (!els.manualInputRow.classList.contains("hidden")) {
         els.manualJapaneseInput.focus();
@@ -1583,10 +1812,15 @@
       // 重算命中以便即時打字測試
       state.flatMoras.forEach((m) => (m.spokenHit = false));
       evaluateTranscript(e.target.value);
+      if (e.target.value.trim()) {
+        state.hasRecordedAttempt = true;
+        updatePostRecordBarVisibility();
+      }
     });
 
     // 隨機洗牌
     els.btnShuffle.addEventListener("click", () => {
+      setMobileFilterDrawerOpen(false);
       for (let i = state.filteredQuestions.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [state.filteredQuestions[i], state.filteredQuestions[j]] = [
@@ -1600,6 +1834,7 @@
 
     // 自訂題目 Modal
     els.btnAddCustom.addEventListener("click", () => {
+      setMobileFilterDrawerOpen(false);
       els.customModal.classList.remove("hidden");
     });
     els.btnCloseModal.addEventListener("click", () => {
@@ -1887,7 +2122,7 @@
       }
       // 若還在錄音中直接按批改，自動幫你先停止錄音並等待音檔與尾音文字封裝完成
       if (state.isListening) {
-        stopListening();
+        stopListening(true);
         await new Promise((r) => setTimeout(r, 500));
       }
       if (!state.lastAudioBlob && !state.lastRawTranscript) {
@@ -1938,6 +2173,7 @@
           alert("Gemini 未回傳有效題目，請再試一次。");
         } else {
           state.allQuestions = [...newQs, ...state.allQuestions];
+          setMobileFilterDrawerOpen(false);
           applyFilters();
           els.diagnosticTip.textContent = `✨ 已加入 ${newQs.length} 題 Gemini 客製化卡拉OK新題目（含東京重音軌），現在可以直接開始盲說挑戰！`;
           els.diagnosticTip.className = "diagnostic-tip perfect";
@@ -1992,8 +2228,9 @@
         return;
       }
       // 避免與瀏覽器內建語音辨識搶麥克風
-      stopListening();
+      stopListening(false);
       stopKaraokePlayback();
+      stopUserAudioPlayback();
 
       try {
         await state.liveCoach.connect(getCurrentQuestion());
