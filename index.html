@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261229h" />
+  <link rel="stylesheet" href="styles.css?v=20261230a" />
 </head>
 <body>
   <div class="app-shell">
@@ -151,13 +151,28 @@
                 <span class="pulse-ring"></span>
                 <span id="micStatusText">待命中</span>
               </div>
-              <span class="accuracy-meter" id="accuracyMeter">
-                <strong id="accuracyScore">--%</strong>
-              </span>
+              <div class="viewport-meta-right">
+                <span class="pitch-mini-legend hidden" id="pitchMiniLegend" title="藍實線＝東京標準重音；虛線圓點＝你的實測音高（綠吻合／橘反轉）">
+                  <span><i class="leg-line-std"></i>標準</span>
+                  <span><i class="leg-line-user"></i>實測音高</span>
+                </span>
+                <span class="accuracy-meter" id="accuracyMeter">
+                  <strong id="accuracyScore">--%</strong>
+                </span>
+              </div>
             </div>
 
             <div id="karaokeTrack" class="karaoke-track">
               <!-- Dynamically populated borderless word groups & inline sentence-end Stop button -->
+            </div>
+
+            <!-- Inline Focused Diagnostic Box (F0 Acoustic + Kana Diff + AI Chunk Diagnosis) -->
+            <div id="inlineDiagBox" class="inline-diag-box hidden">
+              <div class="inline-diag-head">
+                <span id="inlineDiagTitle">實測診斷</span>
+                <button id="btnInlineDiagAction" class="inline-diag-more-btn" type="button">點詞塊單獨聽</button>
+              </div>
+              <div id="inlineDiagBody" class="inline-diag-body"></div>
             </div>
 
             <!-- Only shown if specific grammar trap detected or keyboard fallback toggled -->
@@ -367,8 +382,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261229h"></script>
-  <script src="gemini.js?v=20261229h"></script>
-  <script src="app.js?v=20261229h"></script>
+  <script src="questions.js?v=20261230a"></script>
+  <script src="gemini.js?v=20261230a"></script>
+  <script src="app.js?v=20261230a"></script>
 </body>
 </html>

@@ -113,32 +113,52 @@
     return out;
   }
 
-  // ==================== 模式 B-1：Gemini 原生聽音重音＆文法批改 ====================
+  // ==================== 模式 B-1：Gemini 原生聽音重音＆文法結構化詞塊批改 ====================
   async function gradeRecordingWithGemini({ question, audioBlob, transcript }) {
     const cfg = getConfig();
     if (!cfg.apiKey) {
-      throw new Error("尚未設定 Gemini API Key，請先點擊右上角「🔑 Gemini API」填入免費 Key。");
+      throw new Error("尚未設定 Gemini API Key，請先點擊右上角「設定」填入免費 Key。");
     }
 
     const refJapanese = question.chunks.map((c) => c.surface).join("");
     const refPitch = question.chunks.map((c) => c.reading).join(" ");
+    const indexedChunks = question.chunks
+      .map((c, idx) => `  [${idx}] ${c.surface}（標準重音：${c.reading}）`)
+      .join("\n");
 
     const promptText = `你是一位精通「東京標準語高低重音 (Pitch Accent)」與 JLPT N5-N2 口說教學的專業日文家教。
-請針對學習者的日文口說進行精準、友善且實用的繁體中文批改。
+請仔細聆聽學習者的日文錄音，針對「高低重音語調」、「動詞／形容詞變化」、「助詞與文法接續」、「敬語自然度」進行精準的詞塊級定位診斷。
 
 【題目資訊】
-- 級別與特訓：${question.level} / ${question.categoryLabel} (${question.targetBadge || ""})
+- 級別與特訓：${question.level} / ${question.categoryLabel} (${question.grammarPoint || question.targetBadge || ""})
 - 中文題目：${question.zh}
 - 情境說明：${question.situation || "一般口語"}
 - 參考日文：${refJapanese}
-- 參考重音標記（＼代表此拍後下降）：${refPitch}
-- 瀏覽器初步語音辨識文字（僅供參考，請優先以音訊為準）：${transcript || "（無文字稿）"}
+- 參考重音標記（＼代表此拍後下降，無＼代表平板型[0]）：${refPitch}
+- 詞塊索引對照表（chunkIndex 從 0 到 ${question.chunks.length - 1}）：
+${indexedChunks}
+- 瀏覽器初步辨識文字（僅供參考，請優先以實際音訊發音與高低音調為準）：${transcript || "（無文字稿）"}
 
-請依以下 4 點精簡回覆（使用繁體中文，重點明確）：
-1. 【你實際說出的日文】：寫出你聽到的句子。
-2. 【綜合評分】：文法接續 / 敬語自然度 / 重音語調（各給 1~5 顆星）。
-3. 【重音與變化修正】：如果學習者用了不同但合法的日文講法，請先肯定！並明確指出任何動詞變化、助詞接續、敬語誤用，或音訊中聽出的高低重音偏差（請用「＼」標出正確重音核）。
-4. 【一句話加強建議】：給一句最道地的母語者口說替換或跟讀重點。`;
+請嚴格輸出 JSON 物件（不要加 markdown 圍欄），結構如下：
+{
+  "heardJapanese": "你從音訊中實際聽到的日文句子",
+  "scores": {
+    "grammar": 1到5整數,
+    "keigo": 1到5整數,
+    "pitch": 1到5整數
+  },
+  "overallSummary": "繁體中文一句話精簡總評（35字內；若學習者使用不同但合法道地的日文講法請先肯定）",
+  "betterTip": "繁體中文一句話母語跟讀或發音訣竅",
+  "chunkIssues": [
+    {
+      "chunkIndex": 對應上方詞塊索引整數 (0 ~ ${question.chunks.length - 1}),
+      "type": "pitch" | "grammar" | "particle" | "keigo" | "pronunciation",
+      "badge": "釘在該詞塊下方的極簡標籤（10字內，例如：重音 頭高→平板[0]、重音核應在第2拍、五段ない形 り→ら、漏唸助詞を）",
+      "detail": "針對該詞塊的一句話具體修正說明（說明標準哪一拍低、哪一拍高或正確變化，以及剛才錄音偏在哪裡）"
+    }
+  ]
+}
+注意：若某詞塊發音與重音皆自然正確，請勿列入 chunkIssues；若整句完全正確，chunkIssues 請回傳空陣列 []。`;
 
     const parts = [{ text: promptText }];
     if (audioBlob && audioBlob.size > 0) {
@@ -160,7 +180,10 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts }],
-        generationConfig: { temperature: 0.4 }
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json"
+        }
       })
     });
 
@@ -168,10 +191,80 @@
     if (!res.ok) {
       throw new Error(data.error?.message || `Gemini API 錯誤 (${res.status})`);
     }
-    const text =
-      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("\n") ||
-      "（Gemini 未回傳批改文字）";
-    return text.trim();
+    const rawText = (
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("\n") || ""
+    ).trim();
+
+    if (!rawText) {
+      throw new Error("Gemini 未回傳批改內容");
+    }
+
+    // 解析結構化 JSON，並組裝可展開的完整文字報告；若模型回傳純文字亦安全降級
+    try {
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+      const parsed = JSON.parse(cleaned);
+      const scores = parsed.scores || {};
+      const gScore = Number(scores.grammar) || 4;
+      const kScore = Number(scores.keigo) || 4;
+      const pScore = Number(scores.pitch) || 4;
+
+      const validIssues = Array.isArray(parsed.chunkIssues)
+        ? parsed.chunkIssues
+            .filter(
+              (it) =>
+                it &&
+                Number.isInteger(Number(it.chunkIndex)) &&
+                Number(it.chunkIndex) >= 0 &&
+                Number(it.chunkIndex) < question.chunks.length &&
+                it.badge
+            )
+            .map((it) => ({
+              chunkIndex: Number(it.chunkIndex),
+              type: String(it.type || "pitch"),
+              badge: String(it.badge).trim(),
+              detail: String(it.detail || "").trim()
+            }))
+        : [];
+
+      const lines = [];
+      if (parsed.heardJapanese) {
+        lines.push(`【你實際說出的日文】\n${parsed.heardJapanese}`);
+      }
+      lines.push(
+        `【綜合評分】\n文法接續 ${gScore}/5 · 敬語自然度 ${kScore}/5 · 重音語調 ${pScore}/5`
+      );
+      if (parsed.overallSummary) {
+        lines.push(`【整體講評】\n${parsed.overallSummary}`);
+      }
+      if (validIssues.length > 0) {
+        const issueLines = validIssues.map((it) => {
+          const surf = question.chunks[it.chunkIndex]?.surface || `詞塊 ${it.chunkIndex + 1}`;
+          return `• [${surf}] (${it.badge})：${it.detail}`;
+        });
+        lines.push(`【詞塊定位修正】\n${issueLines.join("\n")}`);
+      }
+      if (parsed.betterTip) {
+        lines.push(`【母語跟讀訣竅】\n${parsed.betterTip}`);
+      }
+
+      return {
+        heardJapanese: String(parsed.heardJapanese || ""),
+        scores: { grammar: gScore, keigo: kScore, pitch: pScore },
+        overallSummary: String(parsed.overallSummary || ""),
+        betterTip: String(parsed.betterTip || ""),
+        chunkIssues: validIssues,
+        rawReport: lines.join("\n\n")
+      };
+    } catch (_) {
+      return {
+        heardJapanese: "",
+        scores: null,
+        overallSummary: rawText.split("\n").find((l) => l.trim()) || "AI 批改已完成",
+        betterTip: "",
+        chunkIssues: [],
+        rawReport: rawText
+      };
+    }
   }
 
   // ==================== 模式 B-2：Gemini AI 動態出題 (JSON) ====================

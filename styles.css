@@ -610,6 +610,41 @@ kbd {
   100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
 }
 
+.viewport-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.pitch-mini-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.leg-line-std {
+  display: inline-block;
+  width: 11px;
+  height: 2.5px;
+  background: var(--pitch-high);
+  border-radius: 2px;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+
+.leg-line-user {
+  display: inline-block;
+  width: 11px;
+  height: 0;
+  border-top: 2px dashed #f59e0b;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+
 .accuracy-meter strong {
   color: var(--text-muted);
   font-size: 0.84rem;
@@ -621,31 +656,72 @@ kbd {
   color: #34d399;
 }
 
+.accuracy-meter.score-mid strong {
+  color: #fbbf24;
+}
+
 /* ==================== 5. Borderless Minimalist Mora & Pitch Track ==================== */
 .karaoke-track {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px 22px;
-  align-items: flex-end;
+  gap: 14px 18px;
+  align-items: flex-start;
   justify-content: center;
   min-height: 88px;
-  padding: 4px 2px;
+  padding: 6px 2px 2px;
 }
 
-/* Word groups separated cleanly by whitespace — NO outer box border! */
+/* Word groups separated cleanly by whitespace — NO outer box border unless selected issue */
 .karaoke-chunk {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 2px;
+  padding: 4px 5px 5px;
+  border-radius: 9px;
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  position: relative;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.karaoke-chunk:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.karaoke-chunk.selected-issue {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.karaoke-chunk.selected-issue.has-kana-issue:not(.has-pitch-issue) {
+  background: rgba(244, 63, 94, 0.08);
+  border-color: rgba(244, 63, 94, 0.36);
+}
+
+.karaoke-chunk.chunk-speaking {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.chunk-pitch-wrap {
+  position: relative;
+}
+
+.f0-svg-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 22px;
+  pointer-events: none;
+  z-index: 3;
+  overflow: visible;
 }
 
 .mora-row {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
+  gap: 3px;
 }
 
 .mora-cell {
@@ -653,13 +729,14 @@ kbd {
   flex-direction: column;
   align-items: center;
   min-width: 32px;
+  width: 32px;
   position: relative;
 }
 
-/* Clean Minimalist Pitch Line Zone */
+/* Clean Minimalist Pitch Line Zone + User F0 Overlay */
 .pitch-lane {
   width: 100%;
-  height: 18px;
+  height: 22px;
   position: relative;
   margin-bottom: 3px;
 }
@@ -674,20 +751,20 @@ kbd {
 }
 
 .pitch-bar.high {
-  top: 2px;
+  top: 3px;
   background: var(--pitch-high);
 }
 
 .pitch-bar.low {
-  bottom: 2px;
+  bottom: 3px;
   background: var(--pitch-low);
 }
 
 .pitch-step {
   position: absolute;
-  right: -1.5px;
-  top: 3px;
-  bottom: 3px;
+  right: -2px;
+  top: 4px;
+  bottom: 4px;
   width: 1.5px;
   background: #64748b;
   z-index: 1;
@@ -698,13 +775,55 @@ kbd {
   width: 2.5px;
 }
 
+.f0-dot {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.f0-dot.ok {
+  background: #34d399;
+  box-shadow: 0 0 0 1.5px var(--bg-stage);
+}
+
+.f0-dot.mismatch {
+  width: 6.5px;
+  height: 6.5px;
+  background: #f59e0b;
+  box-shadow: 0 0 0 1.5px var(--bg-stage), 0 0 6px rgba(245, 158, 11, 0.55);
+}
+
+.pitch-err-arrow {
+  position: absolute;
+  right: 0;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  line-height: 1;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.pitch-err-arrow.too-high {
+  top: 7px;
+}
+
+.pitch-err-arrow.too-low {
+  bottom: 6px;
+}
+
 .kernel-arrow {
   display: none;
 }
 
 /* Blind mode hides pitch contour until spoken, peeked, or playing */
 .mora-cell.blind-hidden .pitch-bar {
-  top: 8px !important;
+  top: 10px !important;
   bottom: auto !important;
   height: 2px;
   background: rgba(148, 163, 184, 0.32);
@@ -717,7 +836,7 @@ kbd {
 /* Clear, Daylight-Readable Input Slot Keycap */
 .mora-box {
   width: 32px;
-  height: 35px;
+  height: 37px;
   border-radius: 7px;
   background: var(--bg-slot);
   border: 1px solid var(--border-slot);
@@ -868,20 +987,83 @@ kbd {
   color: var(--hit-emerald);
 }
 
-/* Spoken Wrong: Focused Rose Slot + Crisp Red Bottom Bar */
-.mora-cell.spoken-wrong .mora-text {
+/* Spoken Wrong / Missed: Dual-Layer Comparison Slot (✕り above ら) */
+.mora-cell.spoken-wrong .mora-text,
+.mora-cell.spoken-missed .mora-text {
   opacity: 1 !important;
 }
 
-.mora-cell.spoken-wrong .mora-box::after {
+.mora-cell.spoken-wrong .mora-box::after,
+.mora-cell.spoken-missed .mora-box::after {
   display: none !important;
 }
 
-.mora-cell.spoken-wrong .mora-box {
-  background: rgba(244, 63, 94, 0.22);
-  border-color: rgba(251, 113, 133, 0.55);
+.mora-cell.spoken-wrong .mora-box,
+.mora-cell.spoken-missed .mora-box {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: rgba(251, 113, 133, 0.62);
   color: var(--wrong-rose);
   box-shadow: inset 0 -2px 0 #f43f5e;
+}
+
+.mora-box.dual-diff {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding-top: 1px;
+}
+
+.wrong-said {
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #fda4af;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.wrong-target {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #fff1f2;
+  line-height: 1.04;
+  white-space: nowrap;
+  -webkit-text-stroke: 0 !important;
+}
+
+.mora-box.dual-diff.double-kana .wrong-target {
+  font-size: 0.74rem;
+  letter-spacing: -0.05em;
+}
+
+/* AB Compare Sync Cursor (Segment A: User Audio / Segment B: Standard TTS) */
+.mora-cell.ab-cursor-a .mora-box {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 0 1.5px rgba(251, 191, 36, 0.72), 0 4px 10px rgba(251, 191, 36, 0.22) !important;
+  transform: translateY(-2px);
+}
+
+.ab-cursor-tag {
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #f59e0b;
+  color: #0f172a;
+  font-size: 0.58rem;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.ab-cursor-tag.b-seg {
+  background: #38bdf8;
+  color: #082f49;
 }
 
 .extra-mora-pill {
@@ -896,16 +1078,166 @@ kbd {
   white-space: nowrap;
 }
 
+.chunk-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
 .chunk-kanji {
-  margin-top: 5px;
+  margin-top: 0;
   font-size: 0.74rem;
   color: var(--text-muted);
   font-weight: 500;
   line-height: 1.2;
 }
 
-.karaoke-chunk.mask-kanji .chunk-kanji {
+.karaoke-chunk.has-pitch-issue .chunk-kanji {
+  color: #fcd34d;
+}
+
+.karaoke-chunk.has-kana-issue .chunk-kanji {
+  color: #fda4af;
+}
+
+.chunk-play-btn {
+  background: none;
+  border: none;
+  padding: 1px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  border-radius: 4px;
+  transition: color 0.14s ease, transform 0.14s ease;
+}
+
+.chunk-play-btn:hover {
+  color: #e2e8f0;
+  transform: scale(1.12);
+}
+
+.karaoke-chunk.has-pitch-issue .chunk-play-btn {
+  color: #f59e0b;
+}
+
+.karaoke-chunk.has-kana-issue .chunk-play-btn {
+  color: #fb7185;
+}
+
+.ico-mini-spk {
+  width: 11.5px;
+  height: 11.5px;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.karaoke-chunk.mask-kanji .chunk-footer {
   display: none;
+}
+
+.karaoke-track.karaoke-playing .karaoke-chunk.mask-kanji .chunk-footer {
+  display: inline-flex;
+}
+
+/* AI Structured Chunk Diagnostic Badge */
+.chunk-ai-badge {
+  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.28;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.14s ease;
+}
+
+.chunk-ai-badge:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+.chunk-ai-badge.amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.chunk-ai-badge.rose {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fecdd3;
+  border: 1px solid rgba(244, 63, 94, 0.4);
+}
+
+/* Compact Inline Diagnostic Box inside Viewport */
+.inline-diag-box {
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-left: 2.5px solid #f59e0b;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  animation: fadeIn 0.15s ease;
+}
+
+.inline-diag-box.diag-ok {
+  border-left-color: #10b981;
+}
+
+.inline-diag-box.diag-ok .inline-diag-head {
+  color: #6ee7b7;
+}
+
+.inline-diag-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+.inline-diag-more-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #94a3b8;
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.inline-diag-more-btn:hover {
+  color: #f1f5f9;
+}
+
+.inline-diag-body strong.hl-amber {
+  color: #fcd34d;
+}
+
+.inline-diag-body strong.hl-rose {
+  color: #fecdd3;
+}
+
+.inline-diag-body strong.hl-emerald {
+  color: #6ee7b7;
 }
 
 /* Sentence-End Stop Recording Pill (句尾停止錄音鍵) */
@@ -994,9 +1326,15 @@ kbd {
 }
 
 .btn-review.playing-active {
-  background: #1e293b;
-  border-color: #94a3b8;
-  color: #fff;
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(251, 191, 36, 0.52);
+  color: #fde68a;
+}
+
+.btn-review.ai-done {
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
 }
 
 .btn-review-ai {
@@ -1498,28 +1836,50 @@ kbd {
   }
 
   .karaoke-track {
-    gap: 15px 16px;
+    gap: 11px 14px;
     min-height: 76px;
   }
 
   .mora-cell,
   .mora-box {
-    min-width: 26px;
-    width: 26px;
+    min-width: 28px;
+    width: 28px;
+  }
+
+  .pitch-lane,
+  .f0-svg-overlay {
+    height: 20px;
   }
 
   .pitch-lane {
-    height: 16px;
     margin-bottom: 3px;
   }
 
   .mora-cell.blind-hidden .pitch-bar {
-    top: 7px !important;
+    top: 9px !important;
   }
 
   .mora-box {
-    height: 30px;
-    font-size: 0.95rem;
+    height: 34px;
+    font-size: 0.94rem;
+  }
+
+  .wrong-said {
+    font-size: 0.54rem;
+  }
+
+  .wrong-target {
+    font-size: 0.88rem;
+  }
+
+  .pitch-mini-legend {
+    gap: 6px;
+    font-size: 0.66rem;
+  }
+
+  .inline-diag-box {
+    padding: 6px 9px;
+    font-size: 0.74rem;
   }
 
   .karaoke-track.mode-karaoke .mora-box {

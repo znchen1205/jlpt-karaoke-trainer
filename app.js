@@ -40,6 +40,10 @@
           pitch: "L",
           spokenHit: false,
           spokenWrong: null,
+          spokenMissed: false,
+          userPitchNorm: null,
+          userPitchSt: null,
+          userPitchMismatch: null,
           extraBefore: [],
           extraAfter: []
         });
@@ -118,6 +122,14 @@
     isComparingAB: false,
     abCompareTimer: null,
     userAudioWatchdog: null,
+    userAudioRafId: null,
+    userSpeechWindow: null,
+    lastPitchFrames: null,
+    liveF0Frames: [],
+    liveF0Nodes: null,
+    aiReport: null,
+    selectedIssueChunkIndex: null,
+    speakingChunkIndex: null,
     recordStartMs: 0,
     lastRecordDurationMs: 0,
     karaokeEndWatchdog: null,
@@ -162,7 +174,12 @@
     karaokeTrack: document.getElementById("karaokeTrack"),
     micIndicator: document.getElementById("micIndicator"),
     micStatusText: document.getElementById("micStatusText"),
+    pitchMiniLegend: document.getElementById("pitchMiniLegend"),
     accuracyScore: document.getElementById("accuracyScore"),
+    inlineDiagBox: document.getElementById("inlineDiagBox"),
+    inlineDiagTitle: document.getElementById("inlineDiagTitle"),
+    btnInlineDiagAction: document.getElementById("btnInlineDiagAction"),
+    inlineDiagBody: document.getElementById("inlineDiagBody"),
     transcriptRow: document.getElementById("transcriptRow"),
     liveTranscript: document.getElementById("liveTranscript"),
     diagnosticTip: document.getElementById("diagnosticTip"),
@@ -363,12 +380,19 @@
     state.showGrammarHint = false;
     state.completedCurrent = false;
     state.hasRecordedAttempt = false;
+    state.userSpeechWindow = null;
+    state.lastPitchFrames = null;
+    state.aiReport = null;
+    state.selectedIssueChunkIndex = null;
+    state.speakingChunkIndex = null;
     els.btnGrammarHint.classList.remove("active");
     els.grammarHintDrawer.classList.add("hidden");
     els.diagnosticTip.classList.add("hidden");
+    if (els.inlineDiagBox) els.inlineDiagBox.classList.add("hidden");
+    if (els.pitchMiniLegend) els.pitchMiniLegend.classList.add("hidden");
     els.manualJapaneseInput.value = "";
     els.accuracyScore.textContent = "--%";
-    els.accuracyScore.parentElement?.classList.remove("score-high");
+    els.accuracyScore.parentElement?.classList.remove("score-high", "score-mid");
     els.micIndicator.classList.remove("done-ok");
     els.micStatusText.textContent = "待命中";
     els.liveTranscript.textContent = "";
@@ -384,6 +408,8 @@
     state.lastRawTranscript = "";
     els.btnReplayUser.disabled = true;
     els.btnCompareAB.disabled = true;
+    els.btnGeminiGrade.classList.remove("ai-done");
+    els.btnGeminiGrade.textContent = "AI 批改";
     els.geminiGradeCard.classList.add("hidden");
 
     // 更新無框極簡標籤與題目
@@ -409,6 +435,8 @@
         surface: ch.surface,
         reading: ch.reading,
         accentNumber: parsed.accentNumber,
+        acousticIssue: null,
+        aiIssue: null,
         moras: parsed.moras
       };
       parsed.moras.forEach((m) => {
@@ -472,10 +500,604 @@
     return null;
   }
 
+  // ==================== HTML 安全跳脫與詞塊單獨發音 ====================
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function clearABSyncCursor() {
+    document.querySelectorAll(".mora-cell.ab-cursor-a").forEach((el) => {
+      el.classList.remove("ab-cursor-a");
+    });
+    document.querySelectorAll(".ab-cursor-tag").forEach((el) => {
+      el.remove();
+    });
+  }
+
+  function setABSyncCursorOnCell(cell, label, isBSeg) {
+    clearABSyncCursor();
+    if (!cell) return;
+    if (!isBSeg) {
+      cell.classList.add("ab-cursor-a");
+    }
+    const tag = document.createElement("span");
+    tag.className = isBSeg ? "ab-cursor-tag b-seg" : "ab-cursor-tag";
+    tag.textContent = label;
+    cell.appendChild(tag);
+  }
+
+  // ==================== 本機聲學基頻 (F0) 實測音高分析引擎 ====================
+  // 採用 McLeod 風格正規化自相關 (NSDF first-major-peak)，避免八度音減半誤判 (75Hz ~ 420Hz)
+  function detectFramePitchHz(samples, sampleRate) {
+    const n = samples.length;
+    if (n < 64) return { rms: 0, f0: 0, clarity: 0 };
+
+    let sumSq = 0;
+    for (let i = 0; i < n; i++) {
+      sumSq += samples[i] * samples[i];
+    }
+    const rms = Math.sqrt(sumSq / n);
+    if (rms < 0.0065) {
+      return { rms, f0: 0, clarity: 0 };
+    }
+
+    const stride = Math.max(1, Math.round(sampleRate / 16000));
+    const effRate = sampleRate / stride;
+    const m = Math.floor(n / stride);
+    const down = new Float32Array(m);
+    let mean = 0;
+    for (let i = 0; i < m; i++) {
+      const v = samples[i * stride];
+      down[i] = v;
+      mean += v;
+    }
+    mean /= Math.max(1, m);
+    for (let i = 0; i < m; i++) down[i] -= mean;
+
+    const minLag = Math.max(2, Math.floor(effRate / 420));
+    const maxLag = Math.min(m - 4, Math.ceil(effRate / 75));
+    if (maxLag <= minLag + 2) return { rms, f0: 0, clarity: 0 };
+
+    const nsdf = new Float32Array(maxLag + 2);
+    for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
+      let acf = 0;
+      let norm = 0;
+      const limit = m - lag;
+      for (let i = 0; i < limit; i++) {
+        const a = down[i];
+        const b = down[i + lag];
+        acf += a * b;
+        norm += a * a + b * b;
+      }
+      nsdf[lag] = norm > 1e-9 ? (2 * acf) / norm : 0;
+    }
+
+    // 收集所有正值區間的局部峰值
+    const peaks = [];
+    let globalMax = 0;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      const val = nsdf[lag];
+      if (val > 0.45 && val >= nsdf[lag - 1] && val > nsdf[lag + 1]) {
+        peaks.push({ lag, val });
+        if (val > globalMax) globalMax = val;
+      }
+    }
+
+    if (peaks.length === 0 || globalMax < 0.52) {
+      return { rms, f0: 0, clarity: globalMax };
+    }
+
+    // 選取第一個達到 globalMax * 0.82 的主峰，精準鎖定基頻 F0 而非次諧波
+    const threshold = Math.max(0.52, globalMax * 0.82);
+    const chosen = peaks.find((p) => p.val >= threshold) || peaks[0];
+
+    // 拋物線插值提升亞取樣頻率精度
+    const l = chosen.lag;
+    const y1 = nsdf[l - 1];
+    const y2 = nsdf[l];
+    const y3 = nsdf[l + 1];
+    const denom = y1 - 2 * y2 + y3;
+    const delta = Math.abs(denom) > 1e-7 ? (0.5 * (y1 - y3)) / denom : 0;
+    const refinedLag = l + Math.max(-0.5, Math.min(0.5, delta));
+
+    return {
+      rms,
+      f0: effRate / refinedLag,
+      clarity: chosen.val
+    };
+  }
+
+  function extractPitchFramesFromPcm(channelData, sampleRate) {
+    const hopSec = 0.02; // 20ms 一幀 (50Hz)
+    const winSec = 0.036; // 36ms 視窗
+    const hopSamples = Math.max(1, Math.round(sampleRate * hopSec));
+    const winSamples = Math.max(128, Math.round(sampleRate * winSec));
+    const frames = [];
+
+    for (let start = 0; start + winSamples <= channelData.length; start += hopSamples) {
+      const slice = channelData.subarray(start, start + winSamples);
+      const res = detectFramePitchHz(slice, sampleRate);
+      frames.push({
+        tSec: (start + winSamples * 0.5) / sampleRate,
+        rms: res.rms,
+        f0: res.f0,
+        clarity: res.clarity
+      });
+    }
+    return frames;
+  }
+
+  function medianOf(arr) {
+    if (!arr || arr.length === 0) return null;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
+  }
+
+  function percentileOf(sortedArr, p) {
+    if (sortedArr.length === 0) return 0;
+    const idx = Math.max(0, Math.min(sortedArr.length - 1, p * (sortedArr.length - 1)));
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    const frac = idx - lo;
+    return sortedArr[lo] * (1 - frac) + sortedArr[hi] * frac;
+  }
+
+  function clearAcousticPitchData() {
+    state.flatMoras.forEach((m) => {
+      m.userPitchNorm = null;
+      m.userPitchSt = null;
+      m.userPitchMismatch = null;
+    });
+    state.parsedChunks.forEach((ch) => {
+      ch.acousticIssue = null;
+    });
+  }
+
+  function applyAcousticPitchToMoras(frames) {
+    clearAcousticPitchData();
+    if (!Array.isArray(frames) || frames.length < 4 || state.flatMoras.length === 0) {
+      return;
+    }
+
+    // 1. 找出有聲說話區段 [startSec, endSec]，同步供 AB 比對 A 段游標對位使用
+    let peakRms = 0;
+    frames.forEach((f) => {
+      if (f.rms > peakRms) peakRms = f.rms;
+    });
+    const voiceGate = Math.max(0.008, peakRms * 0.14);
+    let firstIdx = frames.findIndex((f) => f.rms >= voiceGate || f.f0 > 0);
+    let lastIdx = -1;
+    for (let i = frames.length - 1; i >= 0; i--) {
+      if (frames[i].rms >= voiceGate || frames[i].f0 > 0) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (firstIdx === -1 || lastIdx <= firstIdx) {
+      firstIdx = 0;
+      lastIdx = frames.length - 1;
+    }
+
+    const totalDur = frames[frames.length - 1].tSec + 0.02;
+    const startSec = Math.max(0, frames[firstIdx].tSec - 0.03);
+    const endSec = Math.min(totalDur, frames[lastIdx].tSec + 0.04);
+    if (endSec - startSec >= 0.18) {
+      state.userSpeechWindow = { startSec, endSec, totalSec: totalDur };
+    }
+
+    // 2. 將有聲 F0 轉為半音階 (Semitones) 並做 3 點中位數平滑濾除爆破音毛刺
+    const rawSt = frames.map((f) => (f.f0 >= 75 && f.f0 <= 420 ? 12 * Math.log2(f.f0 / 100) : null));
+    const smoothSt = rawSt.map((val, idx) => {
+      if (val === null) return null;
+      const win = [];
+      for (let k = -1; k <= 1; k++) {
+        const v = rawSt[idx + k];
+        if (v !== null && v !== undefined) win.push(v);
+      }
+      return medianOf(win);
+    });
+
+    const allVoicedSt = smoothSt.filter((v, idx) => v !== null && idx >= firstIdx && idx <= lastIdx);
+    if (allVoicedSt.length < 3) return;
+
+    const sortedSt = [...allVoicedSt].sort((a, b) => a - b);
+    const uttLow = percentileOf(sortedSt, 0.16);
+    const uttHigh = percentileOf(sortedSt, 0.84);
+    const uttSpread = uttHigh - uttLow;
+
+    // 3. 對應到使用者實際發音的拍子（若尚無轉寫文字則先對應全句拍子）
+    const spokenMoras = state.flatMoras.filter((m) => m.spokenHit || m.spokenWrong);
+    const activeMoras = spokenMoras.length >= 2 ? spokenMoras : state.flatMoras;
+    const mCount = activeMoras.length;
+    const spanSec = Math.max(0.2, endSec - startSec);
+
+    activeMoras.forEach((mora, idx) => {
+      const mStart = startSec + (idx / mCount) * spanSec;
+      const mEnd = startSec + ((idx + 1) / mCount) * spanSec;
+      const pad = (mEnd - mStart) * 0.12;
+      const coreLo = mStart + pad;
+      const coreHi = mEnd - pad;
+
+      const vals = [];
+      for (let fi = firstIdx; fi <= lastIdx; fi++) {
+        const t = frames[fi].tSec;
+        if (t >= coreLo && t <= coreHi && smoothSt[fi] !== null) {
+          vals.push(smoothSt[fi]);
+        }
+      }
+      // 若該拍為無聲母音（如 し、す、く），放寬取拍邊界鄰近有聲幀
+      if (vals.length === 0) {
+        for (let fi = firstIdx; fi <= lastIdx; fi++) {
+          const t = frames[fi].tSec;
+          if (t >= mStart - 0.025 && t <= mEnd + 0.025 && smoothSt[fi] !== null) {
+            vals.push(smoothSt[fi]);
+          }
+        }
+      }
+      if (vals.length > 0) {
+        mora.userPitchSt = medianOf(vals);
+      }
+    });
+
+    // 同詞塊內若夾有 1 拍無聲子音空洞，以相鄰有聲拍線性補間讓曲線不斷裂
+    state.parsedChunks.forEach((chunk) => {
+      const ms = chunk.moras;
+      for (let i = 0; i < ms.length; i++) {
+        if (ms[i].userPitchSt === null && (ms[i].spokenHit || ms[i].spokenWrong || spokenMoras.length < 2)) {
+          const prev = i > 0 ? ms[i - 1].userPitchSt : null;
+          const next = i + 1 < ms.length ? ms[i + 1].userPitchSt : null;
+          if (prev !== null && next !== null) ms[i].userPitchSt = 0.5 * (prev + next);
+          else if (prev !== null) ms[i].userPitchSt = prev;
+          else if (next !== null) ms[i].userPitchSt = next;
+        }
+      }
+    });
+
+    // 4. 正規化音高座標 (0~1) 並依東京重音三大對比規則標記顯著高低反轉
+    const effectiveSpread = Math.max(2.1, uttSpread);
+    state.parsedChunks.forEach((chunk) => {
+      const measured = chunk.moras.filter((m) => m.userPitchSt !== null);
+      if (measured.length === 0) return;
+
+      const chunkMean =
+        measured.reduce((acc, m) => acc + m.userPitchSt, 0) / measured.length;
+
+      chunk.moras.forEach((m) => {
+        if (m.userPitchSt === null) return;
+        const uttNorm = (m.userPitchSt - uttLow) / effectiveSpread;
+        const chkNorm = 0.5 + (m.userPitchSt - chunkMean) / effectiveSpread;
+        const blended = 0.52 * uttNorm + 0.48 * chkNorm;
+        m.userPitchNorm = Math.max(0.06, Math.min(0.94, blended));
+      });
+
+      // 需全句有足夠語調起伏 (>= 1.1 半音) 且該詞塊至少 2 拍有聲才判定高低走音，避免平淡環境雜訊誤報
+      if (uttSpread < 1.1 || chunk.moras.length < 2 || measured.length < 2) return;
+
+      const m0 = chunk.moras[0];
+      const m1 = chunk.moras[1];
+
+      // 規則 A：句頭第 1、2 拍高低反轉（最常見：平板型 [0] 唸成頭高型，或頭高型 [1] 沒降下來）
+      if (m0.userPitchSt !== null && m1.userPitchSt !== null) {
+        if (m0.pitch === "L" && m1.pitch === "H" && m0.userPitchSt - m1.userPitchSt > 0.75) {
+          m0.userPitchMismatch = "too-high";
+          m1.userPitchMismatch = "too-low";
+          // 平板型若首拍飆高變頭高型，後面同樣掉在低音的「應高拍」一併標橘點（不重複畫箭頭）
+          for (let i = 2; i < chunk.moras.length; i++) {
+            const mi = chunk.moras[i];
+            if (mi.pitch === "H" && mi.userPitchSt !== null && m0.userPitchSt - mi.userPitchSt > 0.75) {
+              mi.userPitchMismatch = "low-dot";
+            }
+          }
+          chunk.acousticIssue =
+            chunk.accentNumber === 0
+              ? "實測偏頭高（平板型首拍應壓低→次拍升高維持）"
+              : "首拍起音過高（首拍應低→次拍再升高）";
+        } else if (m0.pitch === "H" && m1.pitch === "L" && m1.userPitchSt - m0.userPitchSt > 0.75) {
+          m0.userPitchMismatch = "too-low";
+          m1.userPitchMismatch = "too-high";
+          chunk.acousticIssue = "頭高型未下降（首拍應高→次拍立刻壓低）";
+        }
+      }
+
+      // 規則 B：中高型重音核 (＼) 後未下降
+      for (let i = 0; i < chunk.moras.length - 1; i++) {
+        const cur = chunk.moras[i];
+        const nxt = chunk.moras[i + 1];
+        if (
+          cur.dropAfter &&
+          cur.pitch === "H" &&
+          nxt.pitch === "L" &&
+          cur.userPitchSt !== null &&
+          nxt.userPitchSt !== null &&
+          nxt.userPitchSt - cur.userPitchSt > 0.55
+        ) {
+          nxt.userPitchMismatch = "too-high";
+          if (!chunk.acousticIssue) {
+            chunk.acousticIssue = `重音核「${cur.text}＼」後未下降`;
+          }
+        }
+      }
+
+      // 規則 C：平板型 [0] 中後段提前大幅掉落
+      if (chunk.accentNumber === 0 && !chunk.acousticIssue && m1.userPitchSt !== null) {
+        for (let i = 2; i < chunk.moras.length; i++) {
+          const mi = chunk.moras[i];
+          if (mi.pitch === "H" && mi.userPitchSt !== null && m1.userPitchSt - mi.userPitchSt > 1.75) {
+            mi.userPitchMismatch = "too-low";
+            chunk.acousticIssue = "平板型尾音掉落（次拍起應平推高音不降）";
+          }
+        }
+      }
+    });
+  }
+
+  function tryParseWavPcm(arrayBuf) {
+    if (!arrayBuf || arrayBuf.byteLength < 46) return null;
+    const dv = new DataView(arrayBuf);
+    // Check "RIFF" and "WAVE"
+    if (dv.getUint32(0, false) !== 0x52494646 || dv.getUint32(8, false) !== 0x57415645) {
+      return null;
+    }
+    const channels = dv.getUint16(22, true) || 1;
+    const sampleRate = dv.getUint32(24, true) || 16000;
+    const bitsPerSample = dv.getUint16(34, true) || 16;
+    if (bitsPerSample !== 16) return null;
+
+    let offset = 12;
+    while (offset + 8 <= dv.byteLength) {
+      const chunkId = dv.getUint32(offset, false);
+      const chunkSize = dv.getUint32(offset + 4, true);
+      if (chunkId === 0x64617461) {
+        const dataStart = offset + 8;
+        const availBytes = Math.min(chunkSize, dv.byteLength - dataStart);
+        const totalFrames = Math.floor(availBytes / (2 * channels));
+        const out = new Float32Array(totalFrames);
+        for (let i = 0; i < totalFrames; i++) {
+          out[i] = dv.getInt16(dataStart + i * 2 * channels, true) / 32768;
+        }
+        return { channelData: out, sampleRate };
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    return null;
+  }
+
+  async function analyzeUserAudioBlob(blob) {
+    let frames = null;
+    if (blob && blob.size > 0) {
+      try {
+        const ab = await blob.arrayBuffer();
+        const wavParsed = tryParseWavPcm(ab);
+        if (wavParsed && wavParsed.channelData.length > 0) {
+          frames = extractPitchFramesFromPcm(wavParsed.channelData, wavParsed.sampleRate);
+        } else {
+          const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+          const decCtx = OfflineCtx ? new OfflineCtx(1, 1, 16000) : ensureAudioCtx();
+          if (decCtx) {
+            const decoded = await Promise.race([
+              decCtx.decodeAudioData(ab.slice(0)),
+              new Promise((resolve) => setTimeout(() => resolve(null), 650))
+            ]);
+            if (decoded && decoded.length > 0) {
+              frames = extractPitchFramesFromPcm(decoded.getChannelData(0), decoded.sampleRate);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if ((!frames || frames.length < 4) && state.liveF0Frames.length >= 4) {
+      frames = [...state.liveF0Frames];
+    }
+    if (frames && frames.length >= 4) {
+      state.lastPitchFrames = frames;
+      applyAcousticPitchToMoras(frames);
+      renderKaraokeTrack();
+      updateInlineDiagnostics();
+    }
+  }
+
+  function attachLiveF0Tap(stream) {
+    detachLiveF0Tap();
+    const ctx = ensureAudioCtx();
+    if (!ctx || !stream) return;
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      const startCtxTime = ctx.currentTime;
+      state.liveF0Frames = [];
+
+      proc.onaudioprocess = (ev) => {
+        if (!state.isListening) return;
+        const buf = ev.inputBuffer.getChannelData(0);
+        const res = detectFramePitchHz(buf, ctx.sampleRate);
+        state.liveF0Frames.push({
+          tSec: Math.max(0, ctx.currentTime - startCtxTime),
+          rms: res.rms,
+          f0: res.f0,
+          clarity: res.clarity
+        });
+      };
+
+      source.connect(proc);
+      proc.connect(mute);
+      mute.connect(ctx.destination);
+      state.liveF0Nodes = { source, proc, mute };
+    } catch (_) {}
+  }
+
+  function detachLiveF0Tap() {
+    if (!state.liveF0Nodes) return;
+    try {
+      state.liveF0Nodes.proc.onaudioprocess = null;
+      state.liveF0Nodes.source.disconnect();
+      state.liveF0Nodes.proc.disconnect();
+      state.liveF0Nodes.mute.disconnect();
+    } catch (_) {}
+    state.liveF0Nodes = null;
+  }
+
+  // ==================== 單屏內嵌診斷列（整合錯字、實測 F0 重音與 AI 詞塊標籤） ====================
+  function updateInlineDiagnostics() {
+    if (!els.inlineDiagBox) return;
+    if (state.isListening || !state.hasRecordedAttempt) {
+      els.inlineDiagBox.classList.add("hidden");
+      return;
+    }
+
+    // 模式 1：已完成 AI 聽音結構化批改
+    if (state.aiReport) {
+      const rep = state.aiReport;
+      const issues = rep.chunkIssues || [];
+      const pitchScoreStr = rep.scores ? ` · 語調 ${rep.scores.pitch}/5` : "";
+      const isCardOpen = !els.geminiGradeCard.classList.contains("hidden");
+      els.btnInlineDiagAction.textContent = isCardOpen ? "收起評語 ▴" : "完整評語 ▾";
+
+      if (issues.length === 0) {
+        els.inlineDiagBox.classList.add("diag-ok");
+        els.inlineDiagTitle.textContent = `AI 聽音通過${pitchScoreStr}`;
+        els.inlineDiagBody.innerHTML = escapeHtml(
+          rep.overallSummary || "高低重音、動詞變化與助詞接續皆自然正確！"
+        );
+      } else {
+        els.inlineDiagBox.classList.remove("diag-ok");
+        els.inlineDiagTitle.textContent = `AI 詞塊診斷（點標籤切換）${pitchScoreStr}`;
+        const activeIssue =
+          issues.find((it) => it.chunkIndex === state.selectedIssueChunkIndex) || issues[0];
+        const chunkSurf = state.parsedChunks[activeIssue.chunkIndex]?.surface || "";
+        const hlClass = activeIssue.type === "pitch" ? "hl-amber" : "hl-rose";
+        els.inlineDiagBody.innerHTML = `<strong class="${hlClass}">[${escapeHtml(
+          chunkSurf
+        )}]</strong> ${escapeHtml(activeIssue.detail || activeIssue.badge)}`;
+      }
+      els.inlineDiagBox.classList.remove("hidden");
+      return;
+    }
+
+    // 模式 2：錄音結束即時本機診斷（錯字雙層對照 + 本機 F0 重音偏差）
+    const pitchChunks = state.parsedChunks.filter((c) => Boolean(c.acousticIssue));
+    const kanaIssueParts = [];
+    state.parsedChunks.forEach((chunk) => {
+      const wrongList = [];
+      chunk.moras.forEach((m) => {
+        if (m.spokenWrong) wrongList.push(`「${m.text}」誤唸「${m.spokenWrong}」`);
+        else if (m.spokenMissed) wrongList.push(`漏唸「${m.text}」`);
+      });
+      if (wrongList.length > 0) {
+        kanaIssueParts.push({
+          chunkIndex: chunk.chunkIndex,
+          surface: chunk.surface,
+          desc: wrongList.slice(0, 2).join("、")
+        });
+      }
+    });
+
+    const hasMeasuredPitch = state.flatMoras.some((m) => m.userPitchNorm !== null);
+    const hasAnySpeech = Boolean(state.lastRawTranscript) || hasMeasuredPitch;
+    if (!hasAnySpeech) {
+      els.inlineDiagBox.classList.add("hidden");
+      return;
+    }
+
+    els.btnInlineDiagAction.textContent = "點詞塊單獨聽";
+
+    if (pitchChunks.length === 0 && kanaIssueParts.length === 0) {
+      els.inlineDiagBox.classList.add("diag-ok");
+      els.inlineDiagTitle.textContent = hasMeasuredPitch
+        ? "實測診斷：假名與高低重音軌吻合"
+        : "實測診斷：假名全數命中";
+      els.inlineDiagBody.innerHTML = hasMeasuredPitch
+        ? "各詞塊實測音高起伏與東京標準音軌一致，可點 <strong class=\"hl-emerald\">AB比對</strong> 或 <strong class=\"hl-emerald\">AI 批改</strong> 複核語感。"
+        : "可點 <strong class=\"hl-emerald\">AB比對</strong> 檢查高低重音，或點任一詞塊單獨重聽。";
+      els.inlineDiagBox.classList.remove("hidden");
+      return;
+    }
+
+    els.inlineDiagBox.classList.remove("diag-ok");
+    const headCounts = [];
+    if (pitchChunks.length > 0) headCounts.push(`${pitchChunks.length} 處重音偏差`);
+    if (kanaIssueParts.length > 0) headCounts.push(`${kanaIssueParts.length} 處假名誤讀`);
+    els.inlineDiagTitle.textContent = `實測診斷：${headCounts.join(" · ")}`;
+
+    const bodySegments = [];
+    pitchChunks.slice(0, 2).forEach((ch) => {
+      bodySegments.push(
+        `<strong class="hl-amber">${escapeHtml(ch.surface)}</strong> ${escapeHtml(
+          ch.acousticIssue
+        )}`
+      );
+    });
+    kanaIssueParts.slice(0, 2).forEach((kp) => {
+      bodySegments.push(
+        `<strong class="hl-rose">${escapeHtml(kp.surface)}</strong> ${escapeHtml(kp.desc)}`
+      );
+    });
+    els.inlineDiagBody.innerHTML = bodySegments.join("；") + "。";
+    els.inlineDiagBox.classList.remove("hidden");
+  }
+
   // ==================== 繪製 DAM/JOYSOUND 風格重音＆卡拉OK字幕軌 ====================
+  function drawChunkF0Polylines() {
+    if (state.isListening) return;
+    state.parsedChunks.forEach((chunk) => {
+      const chunkEl = els.karaokeTrack.querySelector(
+        `.karaoke-chunk[data-chunk-index="${chunk.chunkIndex}"]`
+      );
+      if (!chunkEl) return;
+      const svg = chunkEl.querySelector(".f0-svg-overlay");
+      const wrap = chunkEl.querySelector(".chunk-pitch-wrap");
+      if (!svg || !wrap) return;
+
+      const measuredPoints = [];
+      let hasMismatch = false;
+      const laneHeight =
+        chunkEl.querySelector(".pitch-lane")?.offsetHeight ||
+        (window.innerWidth <= 680 ? 20 : 22);
+      const cells = chunkEl.querySelectorAll(".mora-cell");
+
+      chunk.moras.forEach((mora, idx) => {
+        if (mora.userPitchNorm === null) return;
+        if (mora.userPitchMismatch) hasMismatch = true;
+        const cell = cells[idx];
+        const cx =
+          cell && cell.offsetWidth > 0
+            ? cell.offsetLeft + cell.offsetWidth * 0.5
+            : idx * 31 + 15;
+        const cy = ((1 - mora.userPitchNorm) * 0.66 + 0.17) * laneHeight;
+        measuredPoints.push(`${cx.toFixed(1)},${cy.toFixed(1)}`);
+      });
+
+      if (measuredPoints.length < 2) {
+        svg.innerHTML = "";
+        return;
+      }
+
+      const totalW = wrap.offsetWidth > 0 ? wrap.offsetWidth : chunk.moras.length * 31;
+      svg.setAttribute("viewBox", `0 0 ${totalW} ${laneHeight}`);
+      const strokeColor = hasMismatch ? "#f59e0b" : "#34d399";
+      const strokeWidth = hasMismatch ? "1.9" : "1.5";
+      svg.innerHTML = `<polyline points="${measuredPoints.join(
+        " "
+      )}" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-dasharray="3 2" opacity="0.9" />`;
+    });
+  }
+
   function renderKaraokeTrack() {
     els.karaokeTrack.innerHTML = "";
     els.karaokeTrack.classList.toggle("mode-karaoke", state.displayMode === "karaoke");
+
+    const showPostReview = !state.isListening && state.hasRecordedAttempt;
+    const anyPitchMeasured =
+      !state.isListening && state.flatMoras.some((m) => m.userPitchNorm !== null);
+    if (els.pitchMiniLegend) {
+      els.pitchMiniLegend.classList.toggle("hidden", !anyPitchMeasured);
+    }
 
     const totalChunks = state.parsedChunks.length;
     state.parsedChunks.forEach((chunk) => {
@@ -484,20 +1106,48 @@
         state.peekedChunks.has(chunk.chunkIndex) ||
         (chunk.chunkIndex === 0 && state.peekFirstChunk);
       const allMorasHit = chunk.moras.every((m) => m.spokenHit);
+      const hasPitchIssue =
+        !state.isListening &&
+        (Boolean(chunk.acousticIssue) ||
+          chunk.aiIssue?.type === "pitch" ||
+          chunk.moras.some((m) => Boolean(m.userPitchMismatch)));
+      const hasKanaIssue =
+        chunk.moras.some((m) => Boolean(m.spokenWrong) || (showPostReview && m.spokenMissed)) ||
+        (!state.isListening && Boolean(chunk.aiIssue) && chunk.aiIssue.type !== "pitch");
 
       const chunkEl = document.createElement("div");
       chunkEl.className = "karaoke-chunk";
+      if (hasPitchIssue) chunkEl.classList.add("has-pitch-issue");
+      if (hasKanaIssue) chunkEl.classList.add("has-kana-issue");
+      if (state.selectedIssueChunkIndex === chunk.chunkIndex) {
+        chunkEl.classList.add("selected-issue");
+      }
+      if (state.speakingChunkIndex === chunk.chunkIndex) {
+        chunkEl.classList.add("chunk-speaking");
+      }
       chunkEl.dataset.chunkIndex = chunk.chunkIndex;
-      chunkEl.title = "點擊此詞塊可單獨偷看／隱藏提示";
+      chunkEl.title = showPostReview
+        ? `點擊單獨重聽「${chunk.surface}」標準重音`
+        : "點擊此詞塊可單獨偷看／隱藏提示";
 
       const hideKanji =
-        state.displayMode !== "karaoke" && !isChunkPeeked && !allMorasHit;
+        state.displayMode !== "karaoke" &&
+        !isChunkPeeked &&
+        !allMorasHit &&
+        !showPostReview;
       if (hideKanji) {
         chunkEl.classList.add("mask-kanji");
       }
 
-      // 點擊單一詞塊可切換偷看該詞塊
       chunkEl.addEventListener("click", () => {
+        if (showPostReview) {
+          if (chunk.aiIssue || chunk.acousticIssue || hasKanaIssue) {
+            state.selectedIssueChunkIndex = chunk.chunkIndex;
+            updateInlineDiagnostics();
+          }
+          speakSingleChunk(chunk.chunkIndex);
+          return;
+        }
         if (state.peekedChunks.has(chunk.chunkIndex)) {
           state.peekedChunks.delete(chunk.chunkIndex);
         } else {
@@ -506,11 +1156,17 @@
         renderKaraokeTrack();
       });
 
+      const pitchWrap = document.createElement("div");
+      pitchWrap.className = "chunk-pitch-wrap";
+
+      const f0Svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      f0Svg.setAttribute("class", "f0-svg-overlay");
+      pitchWrap.appendChild(f0Svg);
+
       const moraRow = document.createElement("div");
       moraRow.className = "mora-row";
 
       chunk.moras.forEach((mora, mIdx) => {
-        // 若使用者在此拍前多講了額外拍子，顯示紅色小氣泡 (+X)
         if (mora.extraBefore && mora.extraBefore.length > 0) {
           const pill = document.createElement("span");
           pill.className = "extra-mora-pill";
@@ -528,6 +1184,9 @@
             ? getPitchScaffoldType(chunk, mIdx, totalChunks)
             : null;
 
+        const isMissedVisible = showPostReview && mora.spokenMissed && !mora.spokenHit;
+        const isWrongOrMissed = Boolean(mora.spokenWrong) || isMissedVisible;
+
         const isRevealed =
           state.displayMode === "karaoke" ||
           isChunkPeeked ||
@@ -537,21 +1196,25 @@
           state.displayMode === "karaoke" ||
           state.displayMode === "pitch-only" ||
           isChunkPeeked ||
-          mora.spokenHit;
+          mora.spokenHit ||
+          isWrongOrMissed ||
+          (!state.isListening && mora.userPitchNorm !== null);
 
         if (!showPitch) cell.classList.add("blind-hidden");
-        if (!isRevealed && !mora.spokenWrong) cell.classList.add("mask-text");
+        if (!isRevealed && !isWrongOrMissed) cell.classList.add("mask-text");
 
         if (mora.spokenHit) {
           cell.classList.add("spoken-hit");
         } else if (mora.spokenWrong) {
           cell.classList.add("spoken-wrong");
+        } else if (isMissedVisible) {
+          cell.classList.add("spoken-missed");
         } else if (scaffoldType && !isChunkPeeked) {
           cell.classList.add("scaffold-hint");
           if (scaffoldType === "particle") cell.classList.add("particle-hint");
         }
 
-        // 高低音程軌道 (Pitch Lane)
+        // 高低音程軌道 (Pitch Lane：標準線 + 本機 F0 圓點與偏差箭頭)
         const lane = document.createElement("div");
         lane.className = "pitch-lane";
 
@@ -575,21 +1238,61 @@
           lane.appendChild(step);
         }
 
+        if (!state.isListening && mora.userPitchNorm !== null) {
+          const dot = document.createElement("span");
+          dot.className = mora.userPitchMismatch ? "f0-dot mismatch" : "f0-dot ok";
+          const topPct = Math.round(((1 - mora.userPitchNorm) * 0.66 + 0.17) * 100);
+          dot.style.top = `${topPct}%`;
+          lane.appendChild(dot);
+
+          if (mora.userPitchMismatch === "too-high" || mora.userPitchMismatch === "too-low") {
+            const errArr = document.createElement("span");
+            errArr.className = `pitch-err-arrow ${mora.userPitchMismatch}`;
+            errArr.textContent = mora.userPitchMismatch === "too-high" ? "↑" : "↓";
+            lane.appendChild(errArr);
+          }
+        }
+
         // 卡拉OK假名方塊：
-        // - 盲說 / 重音導唱：講錯時直接把使用者說錯的字貼進格子並標紅
-        // - 完整字幕：維持標準假名空心字，唸對填綠、唸錯標紅
+        // - 錄音進行中 + 盲說：講錯僅顯示「✕り」避免提前破梗
+        // - 停止錄音檢討態 或 非盲說模式：錯字格上下雙層同時顯示「✕り（上） / ら（下）」或「漏 / を」
         const box = document.createElement("div");
         box.className = "mora-box";
-        const showWrongChar =
-          state.displayMode !== "karaoke" && !mora.spokenHit && Boolean(mora.spokenWrong);
-        const displayKana = showWrongChar ? mora.spokenWrong : mora.text;
-        if (displayKana.length >= 2) {
-          box.classList.add("double-kana");
+
+        const useDualDiff =
+          !mora.spokenHit &&
+          isWrongOrMissed &&
+          (!state.isListening || state.displayMode !== "blind");
+
+        if (useDualDiff) {
+          box.classList.add("dual-diff");
+          if (mora.text.length >= 2) box.classList.add("double-kana");
+
+          const saidSpan = document.createElement("span");
+          saidSpan.className = "wrong-said";
+          saidSpan.textContent = mora.spokenWrong ? `✕${mora.spokenWrong}` : "漏";
+
+          const targetSpan = document.createElement("span");
+          targetSpan.className = "wrong-target";
+          targetSpan.textContent = mora.text;
+
+          box.appendChild(saidSpan);
+          box.appendChild(targetSpan);
+        } else {
+          const showLiveBlindWrong =
+            state.isListening &&
+            state.displayMode === "blind" &&
+            !mora.spokenHit &&
+            Boolean(mora.spokenWrong);
+          const displayKana = showLiveBlindWrong ? `✕${mora.spokenWrong}` : mora.text;
+          if (displayKana.length >= 2) {
+            box.classList.add("double-kana");
+          }
+          const span = document.createElement("span");
+          span.className = "mora-text";
+          span.textContent = displayKana;
+          box.appendChild(span);
         }
-        const span = document.createElement("span");
-        span.className = "mora-text";
-        span.textContent = displayKana;
-        box.appendChild(span);
 
         cell.appendChild(lane);
         cell.appendChild(box);
@@ -604,12 +1307,49 @@
         }
       });
 
-      const kanjiSub = document.createElement("div");
+      pitchWrap.appendChild(moraRow);
+      chunkEl.appendChild(pitchWrap);
+
+      const footer = document.createElement("div");
+      footer.className = "chunk-footer";
+
+      const kanjiSub = document.createElement("span");
       kanjiSub.className = "chunk-kanji";
       kanjiSub.textContent = chunk.surface;
 
-      chunkEl.appendChild(moraRow);
-      chunkEl.appendChild(kanjiSub);
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "chunk-play-btn";
+      playBtn.title = `單獨聽「${chunk.surface}」標準發音`;
+      playBtn.setAttribute("aria-label", `播放 ${chunk.surface}`);
+      playBtn.innerHTML =
+        '<svg class="ico-mini-spk" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7"></path></svg>';
+      playBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        speakSingleChunk(chunk.chunkIndex);
+      });
+
+      footer.appendChild(kanjiSub);
+      footer.appendChild(playBtn);
+      chunkEl.appendChild(footer);
+
+      if (!state.isListening && chunk.aiIssue) {
+        const badgeBtn = document.createElement("button");
+        badgeBtn.type = "button";
+        const isAmber = chunk.aiIssue.type === "pitch";
+        badgeBtn.className = `chunk-ai-badge ${isAmber ? "amber" : "rose"}`;
+        badgeBtn.textContent = chunk.aiIssue.badge;
+        badgeBtn.title = "點擊查看此詞塊修正說明並重聽標準音";
+        badgeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.selectedIssueChunkIndex = chunk.chunkIndex;
+          renderKaraokeTrack();
+          updateInlineDiagnostics();
+          speakSingleChunk(chunk.chunkIndex);
+        });
+        chunkEl.appendChild(badgeBtn);
+      }
+
       els.karaokeTrack.appendChild(chunkEl);
     });
 
@@ -629,6 +1369,10 @@
       stopTile.addEventListener("pointerdown", handleStopTrigger);
       stopTile.addEventListener("click", handleStopTrigger);
       els.karaokeTrack.appendChild(stopTile);
+    }
+
+    if (anyPitchMeasured) {
+      drawChunkF0Polylines();
     }
   }
 
@@ -669,9 +1413,78 @@
     document.querySelectorAll(".mora-cell.singing, .mora-cell.sung").forEach((el) => {
       el.classList.remove("singing", "sung");
     });
-    document.querySelectorAll(".karaoke-chunk.chunk-active").forEach((el) => {
-      el.classList.remove("chunk-active");
+    document.querySelectorAll(".karaoke-chunk.chunk-active, .karaoke-chunk.chunk-speaking").forEach((el) => {
+      el.classList.remove("chunk-active", "chunk-speaking");
     });
+    state.speakingChunkIndex = null;
+    clearABSyncCursor();
+  }
+
+  // 點擊單一詞塊或小喇叭：單獨播放該詞塊標準日文發音並掃描該詞塊重音拍
+  function speakSingleChunk(chunkIndex) {
+    if (!("speechSynthesis" in window)) return;
+    const chunk = state.parsedChunks[chunkIndex];
+    if (!chunk) return;
+
+    stopKaraokePlayback(false);
+    stopUserAudioPlayback(false);
+    if (state.isListening) return;
+
+    const rate = parseFloat(els.speedSelect.value) || 0.85;
+    const utter = new SpeechSynthesisUtterance(chunk.surface);
+    utter.lang = "ja-JP";
+    utter.rate = rate;
+    utter.volume = 1;
+    const voice = pickBestJapaneseVoice();
+    if (voice) utter.voice = voice;
+
+    state.speakingChunkIndex = chunkIndex;
+    state.isPlayingKaraoke = true;
+    const chunkEl = els.karaokeTrack.querySelector(
+      `.karaoke-chunk[data-chunk-index="${chunkIndex}"]`
+    );
+    if (chunkEl) chunkEl.classList.add("chunk-speaking");
+    els.micStatusText.textContent = `單詞示範：${chunk.surface}`;
+
+    const cells = chunkEl ? Array.from(chunkEl.querySelectorAll(".mora-cell")) : [];
+    const totalM = Math.max(1, cells.length);
+    const estMs = Math.max(420, totalM * (145 / rate));
+    let startT = null;
+    let done = false;
+
+    const finishChunk = () => {
+      if (done) return;
+      done = true;
+      if (state.karaokeEndWatchdog) {
+        clearTimeout(state.karaokeEndWatchdog);
+        state.karaokeEndWatchdog = null;
+      }
+      state.isPlayingKaraoke = false;
+      clearKaraokeSingingClasses();
+      els.micStatusText.textContent = state.hasRecordedAttempt ? "已完成" : "待命中";
+    };
+
+    const stepChunk = (now) => {
+      if (!state.isPlayingKaraoke || done) return;
+      if (!startT) startT = now;
+      const prog = Math.min(0.99, (now - startT) / estMs);
+      const idx = Math.min(totalM - 1, Math.floor(prog * totalM));
+      cells.forEach((c, i) => {
+        c.classList.toggle("singing", i === idx);
+        c.classList.toggle("sung", i < idx);
+      });
+      state.karaokeRafId = requestAnimationFrame(stepChunk);
+    };
+
+    utter.onstart = () => {
+      if (!startT) startT = performance.now();
+      state.karaokeRafId = requestAnimationFrame(stepChunk);
+    };
+    utter.onend = finishChunk;
+    utter.onerror = finishChunk;
+
+    window.speechSynthesis.speak(utter);
+    state.karaokeEndWatchdog = setTimeout(finishChunk, estMs + 1100);
   }
 
   function stopKaraokePlayback(keepABFlag) {
@@ -820,6 +1633,10 @@
           cell.classList.remove("singing", "sung");
         }
       });
+
+      if (state.isComparingAB && moraCells[activeIdx]) {
+        setABSyncCursorOnCell(moraCells[activeIdx], "B 標準音", true);
+      }
 
       const activeChunkIdx = state.flatMoras[activeIdx]?.chunkIndex;
       document.querySelectorAll(".karaoke-chunk").forEach((chEl) => {
@@ -1046,6 +1863,7 @@
     targetMoras.forEach((t) => {
       t.spokenHit = false;
       t.spokenWrong = null;
+      t.spokenMissed = false;
       t.extraBefore = [];
       t.extraAfter = [];
     });
@@ -1133,6 +1951,17 @@
         } else if (n > 0) {
           targetMoras[n - 1].extraAfter.push(op.s);
         }
+      } else if (op.type === "del") {
+        targetMoras[op.tIdx].spokenMissed = true;
+      }
+    }
+
+    // 若已停止錄音且使用者至少講了半句以上，句尾漏講的拍子也標記為漏唸以便檢討
+    if (!state.isListening && state.hasRecordedAttempt && m >= Math.ceil(n * 0.5)) {
+      for (let k = bestJ; k < n; k++) {
+        if (!targetMoras[k].spokenHit && !targetMoras[k].spokenWrong) {
+          targetMoras[k].spokenMissed = true;
+        }
       }
     }
   }
@@ -1183,9 +2012,18 @@
     const accuracy = Math.round((totalHits / Math.max(1, state.flatMoras.length)) * 100);
     els.accuracyScore.textContent = `${accuracy}%`;
     els.accuracyScore.parentElement?.classList.toggle("score-high", accuracy >= 88);
+    els.accuracyScore.parentElement?.classList.toggle(
+      "score-mid",
+      accuracy > 0 && accuracy < 88
+    );
+
+    if (!state.isListening && state.lastPitchFrames) {
+      applyAcousticPitchToMoras(state.lastPitchFrames);
+    }
 
     renderKaraokeTrack();
     diagnoseCommonTraps(rawText, normHira);
+    updateInlineDiagnostics();
 
     if (accuracy >= 88 && !state.completedCurrent) {
       state.completedCurrent = true;
@@ -1214,6 +2052,7 @@
       });
       state.activeMicStream = stream;
       state.recordedChunks = [];
+      attachLiveF0Tap(stream);
       const recorder = new MediaRecorder(stream);
       state.mediaRecorder = recorder;
       const questionAtStart = getCurrentQuestion();
@@ -1223,6 +2062,7 @@
       };
 
       recorder.onstop = async () => {
+        detachLiveF0Tap();
         if (state.recordStartMs > 0) {
           state.lastRecordDurationMs = Math.max(600, Date.now() - state.recordStartMs);
           state.recordStartMs = 0;
@@ -1239,6 +2079,11 @@
           state.userAudioUrl = URL.createObjectURL(blob);
           els.btnReplayUser.disabled = false;
           els.btnCompareAB.disabled = false;
+
+          // 立即執行本機聲學 F0 音高分析，在音軌疊加實測高低虛線與走音箭頭（零延遲）
+          if (getCurrentQuestion() === questionAtStart) {
+            await analyzeUserAudioBlob(blob);
+          }
 
           // 保底機制：若即時串流因網路阻擋未收到任何文字，錄音結束後自動用音檔極速補填空格
           if (
@@ -1281,18 +2126,34 @@
   function resetCurrentSpokenSlots() {
     state.lastRawTranscript = "";
     state.committedSpeechPrefix = "";
+    state.userSpeechWindow = null;
+    state.lastPitchFrames = null;
+    state.aiReport = null;
+    state.selectedIssueChunkIndex = null;
     state.flatMoras.forEach((m) => {
       m.spokenHit = false;
       m.spokenWrong = null;
+      m.spokenMissed = false;
+      m.userPitchNorm = null;
+      m.userPitchSt = null;
+      m.userPitchMismatch = null;
       m.extraBefore = [];
       m.extraAfter = [];
     });
+    state.parsedChunks.forEach((ch) => {
+      ch.acousticIssue = null;
+      ch.aiIssue = null;
+    });
     els.accuracyScore.textContent = "--%";
-    els.accuracyScore.parentElement?.classList.remove("score-high");
+    els.accuracyScore.parentElement?.classList.remove("score-high", "score-mid");
     els.micIndicator.classList.remove("done-ok");
+    els.btnGeminiGrade.classList.remove("ai-done");
+    els.btnGeminiGrade.textContent = "AI 批改";
     els.liveTranscript.textContent = "";
     els.transcriptRow.classList.add("hidden");
     els.diagnosticTip.classList.add("hidden");
+    if (els.inlineDiagBox) els.inlineDiagBox.classList.add("hidden");
+    if (els.pitchMiniLegend) els.pitchMiniLegend.classList.add("hidden");
     renderKaraokeTrack();
   }
 
@@ -1566,11 +2427,22 @@
         state.mediaRecorder.stop();
       } catch (_) {}
     } else if (state.activeMicStream) {
+      detachLiveF0Tap();
       state.activeMicStream.getTracks().forEach((t) => t.stop());
       state.activeMicStream = null;
     }
 
+    // 停止錄音後補齊句尾漏唸標記並刷新單屏診斷列
+    if (state.hasRecordedAttempt && state.lastRawTranscript) {
+      const q = getCurrentQuestion();
+      if (q) {
+        const normHira = normalizeJapaneseToHira(state.lastRawTranscript, q);
+        alignSpokenMorasDetailed(splitHiraToMoraStrings(normHira), state.flatMoras);
+      }
+    }
+
     renderKaraokeTrack();
+    updateInlineDiagnostics();
     updatePostRecordBarVisibility();
   }
 
@@ -1583,6 +2455,11 @@
       clearTimeout(state.userAudioWatchdog);
       state.userAudioWatchdog = null;
     }
+    if (state.userAudioRafId) {
+      cancelAnimationFrame(state.userAudioRafId);
+      state.userAudioRafId = null;
+    }
+    clearABSyncCursor();
     if (state.userAudioEl) {
       try {
         state.userAudioEl.onended = null;
@@ -1647,14 +2524,51 @@
     state.isPlayingUserAudio = true;
 
     if (isPartOfAB) {
-      els.micStatusText.textContent = "A段：播放你的錄音...";
+      els.micStatusText.textContent = "AB 比對 · A 段（你的錄音）";
+      els.btnCompareAB.textContent = "A ▸ B 比對";
     } else {
       els.btnReplayUser.textContent = "停止";
       els.btnReplayUser.classList.add("playing-active");
       els.micStatusText.textContent = "正在回放錄音...";
     }
 
+    // 計算 A 段同步掃描字格列表與發聲時間窗
+    const allCells = Array.from(els.karaokeTrack.querySelectorAll(".mora-cell"));
+    const spokenCells = allCells.filter((cell) => {
+      const gIdx = Number(cell.dataset.globalIndex);
+      const m = state.flatMoras[gIdx];
+      return m && (m.spokenHit || m.spokenWrong);
+    });
+    const cursorCells = spokenCells.length >= 2 ? spokenCells : allCells;
+    const estTotalSec = Math.max(0.6, (state.lastRecordDurationMs || 1800) / 1000);
+    const winStartSec = state.userSpeechWindow ? state.userSpeechWindow.startSec : 0.06;
+    const winEndSec = state.userSpeechWindow
+      ? Math.max(winStartSec + 0.25, state.userSpeechWindow.endSec)
+      : Math.max(winStartSec + 0.25, estTotalSec - 0.08);
+    const playWallStartMs = performance.now();
+
     let endedHandled = false;
+    const stepUserCursor = () => {
+      if (endedHandled || !state.isPlayingUserAudio || state.userAudioEl !== audio) return;
+      const curSec =
+        Number.isFinite(audio.currentTime) && audio.currentTime > 0.01
+          ? audio.currentTime
+          : (performance.now() - playWallStartMs) / 1000;
+      if (cursorCells.length > 0 && curSec >= winStartSec - 0.04) {
+        const prog = Math.max(
+          0,
+          Math.min(0.999, (curSec - winStartSec) / Math.max(0.2, winEndSec - winStartSec))
+        );
+        const cIdx = Math.min(cursorCells.length - 1, Math.floor(prog * cursorCells.length));
+        setABSyncCursorOnCell(
+          cursorCells[cIdx],
+          isPartOfAB ? "A 你的音" : "回放",
+          false
+        );
+      }
+      state.userAudioRafId = requestAnimationFrame(stepUserCursor);
+    };
+
     const handleEnded = () => {
       if (endedHandled) return;
       endedHandled = true;
@@ -1662,6 +2576,11 @@
         clearTimeout(state.userAudioWatchdog);
         state.userAudioWatchdog = null;
       }
+      if (state.userAudioRafId) {
+        cancelAnimationFrame(state.userAudioRafId);
+        state.userAudioRafId = null;
+      }
+      clearABSyncCursor();
       state.isPlayingUserAudio = false;
       state.userAudioEl = null;
       els.btnReplayUser.textContent = "回放";
@@ -1691,10 +2610,16 @@
       }, state.lastRecordDurationMs + 900);
     }
 
-    audio.play().catch(() => {
-      stopUserAudioPlayback(false);
-      els.micStatusText.textContent = "⚠️ 瀏覽器阻擋音訊播放，請再點一次";
-    });
+    audio.play()
+      .then(() => {
+        if (!endedHandled && state.isPlayingUserAudio) {
+          state.userAudioRafId = requestAnimationFrame(stepUserCursor);
+        }
+      })
+      .catch(() => {
+        stopUserAudioPlayback(false);
+        els.micStatusText.textContent = "⚠️ 瀏覽器阻擋音訊播放，請再點一次";
+      });
   }
 
   function compareAB() {
@@ -1818,6 +2743,37 @@
     els.btnCompareAB.addEventListener("click", compareAB);
     els.btnRedoQuestion.addEventListener("click", redoCurrentQuestion);
 
+    // 內嵌診斷列右上角動作鍵（AI 批改後切換展開完整評語；尚未批改時播放首個問題詞塊示範音）
+    if (els.btnInlineDiagAction) {
+      els.btnInlineDiagAction.addEventListener("click", () => {
+        if (state.aiReport) {
+          els.geminiGradeCard.classList.toggle("hidden");
+          updateInlineDiagnostics();
+          if (!els.geminiGradeCard.classList.contains("hidden")) {
+            els.geminiGradeCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+          return;
+        }
+        const firstIssueChunk = state.parsedChunks.find(
+          (c) =>
+            Boolean(c.acousticIssue) ||
+            c.moras.some((m) => Boolean(m.spokenWrong) || Boolean(m.spokenMissed))
+        );
+        if (firstIssueChunk) {
+          speakSingleChunk(firstIssueChunk.chunkIndex);
+        } else {
+          startKaraokePlayback(false);
+        }
+      });
+    }
+
+    // 視窗縮放時重繪 SVG 實測音高折線座標
+    window.addEventListener("resize", () => {
+      if (!state.isListening && state.flatMoras.some((m) => m.userPitchNorm !== null)) {
+        drawChunkF0Polylines();
+      }
+    });
+
     // 題目卡支援手機左右滑動快速換題
     if (els.promptBox) {
       let touchStartX = null;
@@ -1873,10 +2829,13 @@
     els.manualJapaneseInput.addEventListener("input", (e) => {
       // 重算命中以便即時打字測試
       state.flatMoras.forEach((m) => (m.spokenHit = false));
-      evaluateTranscript(e.target.value);
-      if (e.target.value.trim()) {
+      const val = e.target.value;
+      if (val.trim()) {
         state.hasRecordedAttempt = true;
+        evaluateTranscript(val);
         updatePostRecordBarVisibility();
+      } else {
+        resetCurrentSpokenSlots();
       }
     });
 
@@ -2171,9 +3130,10 @@
       refreshGeminiKeyStatus();
     });
 
-    // 2. 模式 B-1：Gemini 原生聽音重音批改
+    // 2. 模式 B-1：Gemini 原生聽音重音＆詞塊結構化定位批改
     els.btnCloseGradeCard.addEventListener("click", () => {
       els.geminiGradeCard.classList.add("hidden");
+      updateInlineDiagnostics();
     });
 
     els.btnGeminiGrade.addEventListener("click", async () => {
@@ -2182,31 +3142,70 @@
         els.btnGeminiSettings.click();
         return;
       }
-      // 若還在錄音中直接按批改，自動幫你先停止錄音並等待音檔與尾音文字封裝完成
       if (state.isListening) {
         stopListening(true);
         await new Promise((r) => setTimeout(r, 500));
       }
       if (!state.lastAudioBlob && !state.lastRawTranscript) {
-        alert("請先點上方「🎙️ 口說錄音」講完日文並按「⏹ 停止錄音」，再點「✨ Gemini 聽音批改」喔！");
+        alert("請先點上方「口說」講完日文並按「停止錄音」，再點「AI 批改」喔！");
         return;
       }
       const q = getCurrentQuestion();
       if (!q) return;
 
       els.btnGeminiGrade.disabled = true;
-      els.geminiGradeCard.classList.remove("hidden");
-      els.geminiGradeContent.textContent = "🎧 Gemini 正在仔細聆聽你的錄音並分析重音高低、敬語與文法接續...";
+      els.btnGeminiGrade.textContent = "分析中...";
+      els.micStatusText.textContent = "AI 正在聽音定位重音與文法...";
 
       try {
-        const report = await GI.gradeRecordingWithGemini({
+        const result = await GI.gradeRecordingWithGemini({
           question: q,
           audioBlob: state.lastAudioBlob,
           transcript: state.lastRawTranscript
         });
-        els.geminiGradeContent.textContent = report;
+
+        const structured =
+          typeof result === "string"
+            ? {
+                heardJapanese: "",
+                scores: null,
+                overallSummary: result.split("\n")[0] || "AI 批改完成",
+                betterTip: "",
+                chunkIssues: [],
+                rawReport: result
+              }
+            : result;
+
+        state.aiReport = structured;
+        state.parsedChunks.forEach((ch) => {
+          ch.aiIssue = null;
+        });
+        (structured.chunkIssues || []).forEach((iss) => {
+          if (state.parsedChunks[iss.chunkIndex] && !state.parsedChunks[iss.chunkIndex].aiIssue) {
+            state.parsedChunks[iss.chunkIndex].aiIssue = iss;
+          }
+        });
+
+        state.selectedIssueChunkIndex =
+          structured.chunkIssues && structured.chunkIssues.length > 0
+            ? structured.chunkIssues[0].chunkIndex
+            : null;
+
+        els.geminiGradeContent.textContent = structured.rawReport || "";
+        // 預設保持收起大報告卡，將結果直接釘在詞塊標籤與單屏精簡診斷列（點「完整評語 ▾」才展開）
+        els.geminiGradeCard.classList.add("hidden");
+        els.btnGeminiGrade.classList.add("ai-done");
+        els.btnGeminiGrade.textContent = "AI 已標記";
+        els.micIndicator.classList.add("done-ok");
+        els.micStatusText.textContent = "AI 聽音詞塊定位完成";
+
+        renderKaraokeTrack();
+        updateInlineDiagnostics();
       } catch (err) {
+        els.geminiGradeCard.classList.remove("hidden");
         els.geminiGradeContent.textContent = `⚠️ 批改失敗：${err.message}`;
+        els.btnGeminiGrade.textContent = "AI 批改";
+        els.micStatusText.textContent = "AI 批改失敗";
       } finally {
         els.btnGeminiGrade.disabled = false;
       }
