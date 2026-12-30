@@ -115,8 +115,11 @@
     streak: 0,
     completedCurrent: false,
 
-    // 語音辨識與錄音
+    // 語音辨識與錄音／靜音鍵盤模式
     isListening: false,
+    isKeyboardMode: false,
+    isComposingIME: false,
+    lastInputSource: "voice",
     hasRecordedAttempt: false,
     isPlayingUserAudio: false,
     isComparingAB: false,
@@ -175,6 +178,8 @@
     micIndicator: document.getElementById("micIndicator"),
     micStatusText: document.getElementById("micStatusText"),
     pitchMiniLegend: document.getElementById("pitchMiniLegend"),
+    btnQuickKeyboard: document.getElementById("btnQuickKeyboard"),
+    quickKeyboardLabel: document.getElementById("quickKeyboardLabel"),
     accuracyScore: document.getElementById("accuracyScore"),
     inlineDiagBox: document.getElementById("inlineDiagBox"),
     inlineDiagTitle: document.getElementById("inlineDiagTitle"),
@@ -185,6 +190,7 @@
     diagnosticTip: document.getElementById("diagnosticTip"),
     manualInputRow: document.getElementById("manualInputRow"),
     manualJapaneseInput: document.getElementById("manualJapaneseInput"),
+    btnSubmitManual: document.getElementById("btnSubmitManual"),
     postRecordBar: document.getElementById("postRecordBar"),
     btnPrev: document.getElementById("btnPrev"),
     btnNext: document.getElementById("btnNext"),
@@ -356,10 +362,44 @@
     return state.filteredQuestions[state.currentIndex];
   }
 
+  function setKeyboardMode(enabled, shouldFocus) {
+    state.isKeyboardMode = Boolean(enabled);
+    if (state.isKeyboardMode && state.isListening) {
+      stopListening(false);
+    }
+    if (els.manualInputRow) {
+      els.manualInputRow.classList.toggle("hidden", !state.isKeyboardMode);
+    }
+    if (els.btnQuickKeyboard) {
+      els.btnQuickKeyboard.classList.toggle("active", state.isKeyboardMode);
+    }
+    if (els.quickKeyboardLabel) {
+      els.quickKeyboardLabel.textContent = state.isKeyboardMode ? "打字中" : "打字";
+    }
+    if (els.btnToggleManual) {
+      els.btnToggleManual.textContent = state.isKeyboardMode ? "收起鍵盤" : "鍵盤輸入";
+    }
+    if (state.isKeyboardMode) {
+      if (!state.hasRecordedAttempt) {
+        els.micStatusText.textContent = els.manualJapaneseInput.value.trim()
+          ? "打字輸入中（按送出對答案）"
+          : "靜音打字待命";
+      }
+      if (shouldFocus && els.manualJapaneseInput) {
+        els.manualJapaneseInput.focus();
+      }
+    } else if (!state.isListening && !state.hasRecordedAttempt) {
+      els.micStatusText.textContent = "待命中";
+    }
+  }
+
   function updatePostRecordBarVisibility() {
     if (!els.postRecordBar) return;
     const show = !state.isListening && state.hasRecordedAttempt;
     els.postRecordBar.classList.toggle("hidden", !show);
+    const isPureKeyboardReview =
+      state.lastInputSource === "keyboard" && !state.userAudioUrl && !state.lastAudioBlob;
+    els.postRecordBar.classList.toggle("keyboard-only-review", isPureKeyboardReview);
   }
 
   function loadCurrentQuestion() {
@@ -391,10 +431,11 @@
     if (els.inlineDiagBox) els.inlineDiagBox.classList.add("hidden");
     if (els.pitchMiniLegend) els.pitchMiniLegend.classList.add("hidden");
     els.manualJapaneseInput.value = "";
+    state.isComposingIME = false;
     els.accuracyScore.textContent = "--%";
     els.accuracyScore.parentElement?.classList.remove("score-high", "score-mid");
     els.micIndicator.classList.remove("done-ok");
-    els.micStatusText.textContent = "待命中";
+    els.micStatusText.textContent = state.isKeyboardMode ? "靜音打字待命" : "待命中";
     els.liveTranscript.textContent = "";
     els.transcriptRow.classList.add("hidden");
     updatePostRecordBarVisibility();
@@ -1008,13 +1049,17 @@
     els.btnInlineDiagAction.textContent = "點詞塊單獨聽";
 
     if (pitchChunks.length === 0 && kanaIssueParts.length === 0) {
+      const isKbOnly =
+        state.lastInputSource === "keyboard" && !state.userAudioUrl && !hasMeasuredPitch;
       els.inlineDiagBox.classList.add("diag-ok");
       els.inlineDiagTitle.textContent = hasMeasuredPitch
         ? "實測診斷：假名與高低重音軌吻合"
-        : "實測診斷：假名全數命中";
+        : "實測診斷：假名與變化全數正確";
       els.inlineDiagBody.innerHTML = hasMeasuredPitch
         ? "各詞塊實測音高起伏與東京標準音軌一致，可點 <strong class=\"hl-emerald\">AB比對</strong> 或 <strong class=\"hl-emerald\">AI 批改</strong> 複核語感。"
-        : "可點 <strong class=\"hl-emerald\">AB比對</strong> 檢查高低重音，或點任一詞塊單獨重聽。";
+        : isKbOnly
+          ? "不便開口時可點各詞塊小喇叭聽東京重音默唸，或點 <strong class=\"hl-emerald\">AI 批改</strong> 檢查句型敬語。"
+          : "可點 <strong class=\"hl-emerald\">AB比對</strong> 檢查高低重音，或點任一詞塊單獨重聽。";
       els.inlineDiagBox.classList.remove("hidden");
       return;
     }
@@ -1262,7 +1307,7 @@
         const useDualDiff =
           !mora.spokenHit &&
           isWrongOrMissed &&
-          (!state.isListening || state.displayMode !== "blind");
+          (showPostReview || state.displayMode !== "blind");
 
         if (useDualDiff) {
           box.classList.add("dual-diff");
@@ -1280,7 +1325,7 @@
           box.appendChild(targetSpan);
         } else {
           const showLiveBlindWrong =
-            state.isListening &&
+            !showPostReview &&
             state.displayMode === "blind" &&
             !mora.spokenHit &&
             Boolean(mora.spokenWrong);
@@ -2276,6 +2321,57 @@
     }
   }
 
+  // 靜音鍵盤草稿即時預填（組字確定後從左到右填格，不提前破梗後半句漢字與漏字，不提前跳檢討列）
+  function previewManualDraft(rawText) {
+    const q = getCurrentQuestion();
+    if (!q) return;
+
+    const trimmed = String(rawText || "").trim();
+    if (state.hasRecordedAttempt && state.lastInputSource === "keyboard") {
+      state.hasRecordedAttempt = false;
+      updatePostRecordBarVisibility();
+      if (els.inlineDiagBox) els.inlineDiagBox.classList.add("hidden");
+    }
+
+    if (!trimmed) {
+      resetCurrentSpokenSlots();
+      els.micStatusText.textContent = state.isKeyboardMode ? "靜音打字待命" : "待命中";
+      return;
+    }
+
+    state.lastRawTranscript = trimmed;
+    const normHira = normalizeJapaneseToHira(trimmed, q);
+    const spokenMoras = splitHiraToMoraStrings(normHira);
+    alignSpokenMorasDetailed(spokenMoras, state.flatMoras);
+
+    const totalHits = state.flatMoras.filter((m) => m.spokenHit).length;
+    const accuracy = Math.round((totalHits / Math.max(1, state.flatMoras.length)) * 100);
+    els.accuracyScore.textContent = `${accuracy}%`;
+    els.accuracyScore.parentElement?.classList.toggle("score-high", accuracy >= 88);
+    els.accuracyScore.parentElement?.classList.toggle(
+      "score-mid",
+      accuracy > 0 && accuracy < 88
+    );
+
+    els.micIndicator.classList.remove("done-ok");
+    els.micStatusText.textContent = "打字輸入中（按送出對答案）";
+    renderKaraokeTrack();
+  }
+
+  function submitManualInput() {
+    const val = (els.manualJapaneseInput?.value || "").trim();
+    if (!val) {
+      els.manualJapaneseInput?.focus();
+      return;
+    }
+    state.lastInputSource = "keyboard";
+    state.hasRecordedAttempt = true;
+    evaluateTranscript(val);
+    els.micIndicator.classList.add("done-ok");
+    els.micStatusText.textContent = "鍵盤作答完成";
+    updatePostRecordBarVisibility();
+  }
+
   async function startListening() {
     stopKaraokePlayback();
     stopUserAudioPlayback();
@@ -2283,6 +2379,12 @@
       state.realtimeTranscriber.abort();
       state.realtimeTranscriber = null;
     }
+
+    // 點擊口說鍵時自動切回語音模式，隱藏鍵盤草稿列
+    if (state.isKeyboardMode) {
+      setKeyboardMode(false, false);
+    }
+    state.lastInputSource = "voice";
 
     // 開始新一輪錄音時隱藏檢討列，並清空本題舊填字
     state.hasRecordedAttempt = false;
@@ -2309,9 +2411,9 @@
       els.micStatusText.textContent = "啟動聽寫中（可直接開口）...";
       const stream = await startAudioRecording(true);
       if (!stream) {
-        els.manualInputRow.classList.remove("hidden");
-        els.micStatusText.textContent = "無法存取麥克風，請允許權限或改用鍵盤輸入";
         stopListening(false);
+        setKeyboardMode(true, true);
+        els.micStatusText.textContent = "無法存取麥克風，已切換至靜音打字輸入";
         return;
       }
       if (!state.isListening) {
@@ -2336,20 +2438,19 @@
               els.micStatusText.textContent =
                 "⚠️ 此瀏覽器不支援內建聽寫（已開啟純錄音；點右上 ⚙️ 設定免費 API Key 即可即時填字）";
             } else {
-              els.manualInputRow.classList.remove("hidden");
-              els.micStatusText.textContent = `⚠️ 無法啟動語音辨識 (${err})，請檢查權限或點右上 ⚙️ 設定免費 Gemini API`;
               stopListening(false);
+              setKeyboardMode(true, true);
+              els.micStatusText.textContent = `⚠️ 無法啟動語音辨識 (${err})，已切換至打字輸入`;
             }
           }
         });
         if (started) return;
       }
 
-      els.manualInputRow.classList.remove("hidden");
-      els.manualJapaneseInput.focus();
-      els.micStatusText.textContent =
-        "⚠️ 請點右上「⚙️」設定免費 Gemini API Key 啟用即時填字，或用鍵盤輸入";
       stopListening(false);
+      setKeyboardMode(true, true);
+      els.micStatusText.textContent =
+        "⚠️ 請點右上「設定」填入免費 Gemini API Key 啟用口說，或直接打字練習";
       return;
     }
 
@@ -2363,9 +2464,9 @@
           if (hasGeminiKey && state.activeMicStream) {
             launchGeminiRealtimeStt(state.activeMicStream, sharedCtx);
           } else if (err === "not-allowed") {
-            els.manualInputRow.classList.remove("hidden");
-            els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，請允許麥克風或改用鍵盤輸入";
             stopListening(false);
+            setKeyboardMode(true, true);
+            els.micStatusText.textContent = "⚠️ 麥克風權限被拒絕，已切換至靜音打字輸入";
           }
         }
       });
@@ -2386,9 +2487,9 @@
           els.micStatusText.textContent = "🔴 錄音中（按句尾停止後自動填字）...";
         }
       } else if (!stream) {
-        els.manualInputRow.classList.remove("hidden");
-        els.micStatusText.textContent = "⚠️ 無法存取麥克風，請允許權限或改用鍵盤輸入";
         stopListening(false);
+        setKeyboardMode(true, true);
+        els.micStatusText.textContent = "⚠️ 無法存取麥克風，已切換至靜音打字輸入";
       }
     }
   }
@@ -2498,10 +2599,17 @@
     els.btnReplayUser.disabled = true;
     els.btnCompareAB.disabled = true;
     els.geminiGradeCard.classList.add("hidden");
+    if (els.manualJapaneseInput) {
+      els.manualJapaneseInput.value = "";
+    }
+    state.isComposingIME = false;
     resetCurrentSpokenSlots();
     updateAnalysisVisibility();
     updatePostRecordBarVisibility();
-    els.micStatusText.textContent = "已重置";
+    els.micStatusText.textContent = state.isKeyboardMode ? "靜音打字待命" : "已重置";
+    if (state.isKeyboardMode && els.manualJapaneseInput) {
+      els.manualJapaneseInput.focus();
+    }
   }
 
   function playUserRecording(onEndedCallback, isPartOfAB) {
@@ -2817,27 +2925,53 @@
       loadCurrentQuestion();
     });
 
-    // 輔助鍵盤輸入
-    els.btnToggleManual.addEventListener("click", () => {
+    // 靜音鍵盤輸入（頂部快捷膠囊 + 抽屜按鈕雙入口同步）
+    const handleToggleKeyboard = () => {
       setMobileFilterDrawerOpen(false);
-      els.manualInputRow.classList.toggle("hidden");
-      if (!els.manualInputRow.classList.contains("hidden")) {
-        els.manualJapaneseInput.focus();
+      setKeyboardMode(!state.isKeyboardMode, true);
+    };
+    els.btnToggleManual.addEventListener("click", handleToggleKeyboard);
+    if (els.btnQuickKeyboard) {
+      els.btnQuickKeyboard.addEventListener("click", handleToggleKeyboard);
+    }
+
+    // 日文輸入法 (IME) 組字保護：正在拼羅馬字或選漢字時不提前觸發填格或 Enter 誤送出
+    els.manualJapaneseInput.addEventListener("compositionstart", () => {
+      state.isComposingIME = true;
+    });
+
+    els.manualJapaneseInput.addEventListener("compositionend", (e) => {
+      state.isComposingIME = false;
+      if (state.isListening) {
+        evaluateTranscript(e.target.value);
+      } else {
+        previewManualDraft(e.target.value);
       }
     });
 
     els.manualJapaneseInput.addEventListener("input", (e) => {
-      // 重算命中以便即時打字測試
-      state.flatMoras.forEach((m) => (m.spokenHit = false));
+      if (e.isComposing || state.isComposingIME) return;
       const val = e.target.value;
-      if (val.trim()) {
-        state.hasRecordedAttempt = true;
-        evaluateTranscript(val);
-        updatePostRecordBarVisibility();
+      if (state.isListening) {
+        state.flatMoras.forEach((m) => (m.spokenHit = false));
+        if (val.trim()) evaluateTranscript(val);
+        else resetCurrentSpokenSlots();
       } else {
-        resetCurrentSpokenSlots();
+        previewManualDraft(val);
       }
     });
+
+    els.manualJapaneseInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        if (e.isComposing || state.isComposingIME || e.keyCode === 229) return;
+        e.preventDefault();
+        submitManualInput();
+      }
+    });
+
+    if (els.btnSubmitManual) {
+      els.btnSubmitManual.addEventListener("click", submitManualInput);
+    }
 
     // 隨機洗牌
     els.btnShuffle.addEventListener("click", () => {

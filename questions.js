@@ -7,7 +7,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-01",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "～ないでください（五段ない形）",
     zh: "請不要在這裡拍照。",
@@ -27,7 +27,7 @@ window.JLPT_QUESTIONS = [
     id: "n5-02",
     level: "N5",
     tags: ["grammar", "accent"],
-    categoryLabel: "重音陷阱",
+    categoryLabel: "文法接續",
     grammarPoint: "い形容詞過去式（～かった）",
     zh: "昨天非常熱，但今天很涼爽。",
     chunks: [
@@ -46,7 +46,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-03",
     level: "N5",
-    tags: ["verb", "grammar", "accent"],
+    tags: ["grammar", "accent"],
     categoryLabel: "文法接續",
     grammarPoint: "～たり～たりする（た形列舉）",
     zh: "週末我常在家聽音樂或看書。",
@@ -88,7 +88,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-05",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～てもいいですか（徵求許可）",
     zh: "不好意思，請問我可以坐這裡嗎？",
@@ -107,7 +107,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-06",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～てはいけません（禁止）",
     zh: "不能進入這個房間喔。",
@@ -125,7 +125,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-07",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "～なければなりません（必須）",
     zh: "明天之前必須把這本書還回去。",
@@ -144,7 +144,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-08",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "～たいです（個人願望）",
     zh: "明年我想去日本賞櫻花。",
@@ -163,7 +163,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-09",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ながら（同時進行）",
     zh: "我喜歡一邊喝咖啡一邊工作。",
@@ -182,7 +182,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-10",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ことができます（能力表達）",
     zh: "我會講一點日文。",
@@ -202,7 +202,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-11",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～たことがあります（經驗）",
     zh: "你曾經爬過富士山嗎？",
@@ -220,7 +220,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-12",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "普通體＋と思います（推測意見）",
     zh: "我覺得明天應該會下雨。",
@@ -239,7 +239,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-13",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "辭書形＋前に（在…之前）",
     zh: "每天睡覺前我都會刷牙。",
@@ -258,7 +258,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-14",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "た形＋後で（在…之後）",
     zh: "工作結束後，要不要一起去喝一杯？",
@@ -278,7 +278,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n5-15",
     level: "N5",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "た形／ない形＋ほうがいい（建議）",
     zh: "感冒了的話，還是早點休息比較好喔。",
@@ -300,7 +300,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-01",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "可能形＋ようになる（能力達成）",
     zh: "不用看字典也能讀日文報導了。",
@@ -321,7 +321,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-02",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "使役受身縮約（～される・被迫）",
     zh: "昨天被部長逼著喝了好幾杯酒。",
@@ -341,7 +341,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-03",
     level: "N4",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "尊敬語：ご覧になる（看）",
     zh: "課長，您已經看過今天早上的資料了嗎？",
@@ -362,7 +362,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-04",
     level: "N4",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "謙讓語：伺う＋御社（拜訪）",
     zh: "我明天下午兩點會去貴公司拜訪。",
@@ -382,7 +382,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-05",
     level: "N4",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ないことにしている（個人習慣）",
     zh: "為了健康，我規定自己晚上不吃甜食。",
@@ -402,8 +402,8 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-06",
     level: "N4",
-    tags: ["accent", "grammar"],
-    categoryLabel: "重音陷阱",
+    tags: ["grammar", "accent"],
+    categoryLabel: "文法接續",
     grammarPoint: "同音異義重音：雨[1] vs 飴[0]",
     zh: "因為開始下雨了，我在車站前買了糖果和雨傘。",
     chunks: [
@@ -424,7 +424,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-07",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "受身形（迷惑被動：～られる）",
     zh: "在滿員電車裡被人踩到了腳。",
@@ -443,7 +443,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-08",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "使役形（讓／叫人做：～させる）",
     zh: "明天請讓我請假休息一天吧。",
@@ -462,7 +462,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-09",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "條件形：～ば（假定條件）",
     zh: "只要每天練習，日文一定會變好。",
@@ -482,7 +482,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-10",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～たら（完成後條件＋請求）",
     zh: "到了車站之後，請聯絡我一聲。",
@@ -501,7 +501,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-11",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "～てみる＋意向形（試著做）",
     zh: "我想試著去那家新開的拉麵店看看。",
@@ -521,7 +521,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-12",
     level: "N4",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "～てしまう（遺憾／不小心）",
     zh: "我不小心把重要雨傘忘在電車上了。",
@@ -541,7 +541,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-13",
     level: "N4",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ようにする（努力做到）",
     zh: "我盡量每天走路三十分鐘。",
@@ -579,7 +579,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-15",
     level: "N4",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "尊敬語：いらっしゃる（在／來／去）",
     zh: "老師現在正在研究室裡。",
@@ -598,7 +598,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n4-16",
     level: "N4",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "謙讓語：拝見する（拜讀）",
     zh: "我剛剛已經拜讀過您的郵件了。",
@@ -615,7 +615,7 @@ window.JLPT_QUESTIONS = [
     trap: "「拝見する」已經是謙讓語，別畫蛇添足講成雙重敬語「❌ 拝見させていただきました」。"
   },
 
-  // ==================== N3 (16 題) ====================
+  // ==================== N3 (17 題) ====================
   {
     id: "n3-01",
     level: "N3",
@@ -659,7 +659,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-03",
     level: "N3",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～たばかりなのに（才剛…卻）",
     zh: "明明才剛吃過午飯，肚子卻又餓了。",
@@ -681,7 +681,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-04",
     level: "N3",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "口語縮約：～ておく ➔ ～とく",
     zh: "下次開會之前，我會先把這份資料讀好。",
@@ -700,7 +700,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-05",
     level: "N3",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "尊敬語公式：お～になる",
     zh: "部長您今天大約幾點會回去呢？",
@@ -720,7 +720,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-06",
     level: "N3",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "謙讓語公式：お～いたす",
     zh: "詳細的行程，我稍後會用電子郵件寄給您。",
@@ -741,7 +741,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-07",
     level: "N3",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "口語縮約：～てしまう ➔ ～ちゃう",
     zh: "我不小心把截止日期忘得一乾二淨了。",
@@ -759,7 +759,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-08",
     level: "N3",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "口語縮約：～なければ ➔ ～なきゃ",
     zh: "差不多得開始準備了，不然會來不及喔。",
@@ -777,7 +777,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-09",
     level: "N3",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～おかげで（多虧…）",
     zh: "多虧大家幫忙，工作才能這麼早結束。",
@@ -797,7 +797,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-10",
     level: "N3",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～せいで（都怪…）",
     zh: "都怪昨晚熬夜到很晚，今天睡過頭了。",
@@ -837,7 +837,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-12",
     level: "N3",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～わけがない（絕不可能）",
     zh: "這麼難的題目，我怎麼可能解得出來。",
@@ -857,7 +857,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-13",
     level: "N3",
-    tags: ["verb", "grammar"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～てばかりいる（老是只做…）",
     zh: "放假的時候我老是只顧著玩遊戲。",
@@ -876,7 +876,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-14",
     level: "N3",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ことにした（當場決定）",
     zh: "今天太累了，所以我決定早點回家。",
@@ -896,7 +896,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-15",
     level: "N3",
-    tags: ["keigo", "grammar"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "尊謙混用：いらっしゃるうちに＋ご報告いたす",
     zh: "趁社長還在的時候，我向他報告這件事。",
@@ -917,7 +917,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n3-16",
     level: "N3",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "尊敬語：ご存じでしょうか（您知道嗎）",
     zh: "請問部長知道這件事嗎？",
@@ -933,12 +933,32 @@ window.JLPT_QUESTIONS = [
     breakdown: "知っている ➔ 尊敬語「ご存じです」➔ ご存じでしょうか",
     trap: "千萬別講成「❌ ご存じですか」加上「知っていますか」或誤用謙讓語「❌ 存じておりますか」！(存じる是謙讓語)"
   },
+  {
+    id: "n3-17",
+    level: "N3",
+    tags: ["verb"],
+    categoryLabel: "動詞變化",
+    grammarPoint: "濁音口語縮約：～んでおく ➔ ～んどく",
+    zh: "喉嚨會乾，出門前我先把水喝好。",
+    chunks: [
+      { surface: "喉が", reading: "の＼どが" },
+      { surface: "渇くから", reading: "かわ＼くから" },
+      { surface: "出かける前に", reading: "でかけるま＼えに" },
+      { surface: "水を", reading: "みずを" },
+      { surface: "飲んどきます", reading: "のんどきま＼す" }
+    ],
+    acceptedKanjiMap: { "喉": "のど", "渇く": "かわく", "出かける": "でかける", "前": "まえ", "水": "みず", "飲んどき": "のんどき" },
+    grammarHint: "撥音便動詞（飲む・読む・呼ぶ）接「～ておく」是濁音「～んでおく」，口語縮約也要保留濁音變「～んどく」（不是 のんとく）！",
+    accentHint: "「の＼ど [1]」頭高型；「みず [0]」平板型；「のんどきま＼す」重音落在「ま」。",
+    breakdown: "飲む ➔ 飲んでおきます ➔ 口語縮約「飲んどきます」",
+    trap: "五段撥音便縮約最常漏掉濁音講成「❌ 飲んときます」，記得「んでおく ➔ んどく、んでしまう ➔ んじゃう」！"
+  },
 
-  // ==================== N2 (15 題) ====================
+  // ==================== N2 (16 題) ====================
   {
     id: "n2-01",
     level: "N2",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～ざるを得ない（不得不）",
     zh: "因為颱風接近，明天的活動不得不取消。",
@@ -960,7 +980,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-02",
     level: "N2",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～かねない（有可能導致壞結果）",
     zh: "如果就這樣放著不管，很可能會演變成大問題。",
@@ -980,7 +1000,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-03",
     level: "N2",
-    tags: ["grammar", "keigo"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～にもかかわらず（儘管…卻）",
     zh: "儘管下著大雨，還是有很多客人光臨。",
@@ -1000,7 +1020,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-04",
     level: "N2",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "商務謙讓：～させていただく",
     zh: "如果您方便的話，請容我這邊為您說明。",
@@ -1019,7 +1039,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-05",
     level: "N2",
-    tags: ["keigo", "verb"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "謙讓語：お目にかかる＋しております",
     zh: "我非常期待下週能與社長您見面。",
@@ -1040,7 +1060,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-06",
     level: "N2",
-    tags: ["verb", "grammar"],
+    tags: ["verb"],
     categoryLabel: "動詞變化",
     grammarPoint: "意向形＋としたところに（正要…時）",
     zh: "正想要出門的時候，宅配剛好送到了。",
@@ -1060,8 +1080,8 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-07",
     level: "N2",
-    tags: ["accent", "verb"],
-    categoryLabel: "重音陷阱",
+    tags: ["verb", "accent"],
+    categoryLabel: "動詞變化",
     grammarPoint: "複合動詞＆中頓形（～てしまい）",
     zh: "不小心忘記帶錢包，只好又折返回車站了。",
     chunks: [
@@ -1080,7 +1100,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-08",
     level: "N2",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～わけにはいかない（於情理不能…）",
     zh: "因為有重要會議，所以不能請假。",
@@ -1158,7 +1178,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-12",
     level: "N2",
-    tags: ["grammar", "keigo"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "～かねる（難以做到・商務委婉拒絕）",
     zh: "非常抱歉，我們恐怕難以滿足您的要求。",
@@ -1178,7 +1198,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-13",
     level: "N2",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～たものだ（懷念過去常做）",
     zh: "小時候我常常在這條河裡游泳呢。",
@@ -1198,7 +1218,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-14",
     level: "N2",
-    tags: ["keigo", "grammar"],
+    tags: ["keigo"],
     categoryLabel: "敬語實戰",
     grammarPoint: "商務緩衝敬語：恐れ入りますが",
     zh: "不好意思打擾一下，請問可以再請教一次您的大名嗎？",
@@ -1218,7 +1238,7 @@ window.JLPT_QUESTIONS = [
   {
     id: "n2-15",
     level: "N2",
-    tags: ["grammar", "verb"],
+    tags: ["grammar"],
     categoryLabel: "文法接續",
     grammarPoint: "～につけて（每當…就自然想起）",
     zh: "每當聽到這首歌，就會想起學生時代。",
@@ -1233,5 +1253,25 @@ window.JLPT_QUESTIONS = [
     accentHint: "「がくせいじ＼だい [5]」重音落在「じ」；「おもいだしま＼す」重音在「ま」。",
     breakdown: "聴く（辭書形）＋ につけて；思い出す（想起）",
     trap: "「～につけて」後面多接「自然產生的情感／回憶」，不能接意志性的計畫或命令。"
+  }  ,
+  {
+    id: "n2-16",
+    level: "N2",
+    tags: ["verb"],
+    categoryLabel: "動詞變化",
+    grammarPoint: "サ變使役陷阱：させる（嚴禁さ入れ言葉）",
+    zh: "這項企劃請務必讓我來負責。",
+    chunks: [
+      { surface: "この企画は", reading: "このきかくは" },
+      { surface: "ぜひ", reading: "ぜ＼ひ" },
+      { surface: "私に", reading: "わたしに" },
+      { surface: "担当させて", reading: "たんとうさせて" },
+      { surface: "ください", reading: "くださ＼い" }
+    ],
+    acceptedKanjiMap: { "企画": "きかく", "是非": "ぜひ", "私": "わたし", "担当": "たんとう" },
+    grammarHint: "サ變動詞「～する」的使役形直接變「～させる」（担当する ➔ 担当させて），絕對不能多加一個「さ」！",
+    accentHint: "「きかく [0]」、「わたし [0]」、「たんとうさせて [0]」連串平板型，只有「ぜ＼ひ [1]」頭高突顯決心！",
+    breakdown: "担当する ➔ 担当させる（使役形）➔ 担当させてください（請求允許自己做）",
+    trap: "日本母語者與考生最常犯的「さ入れ言葉」陷阱：千萬別講成「❌ 担当ささせてください」！"
   }
 ];

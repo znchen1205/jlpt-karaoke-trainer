@@ -126,8 +126,13 @@
       .map((c, idx) => `  [${idx}] ${c.surface}（標準重音：${c.reading}）`)
       .join("\n");
 
+    const hasAudio = Boolean(audioBlob && audioBlob.size > 0);
+    const modeNote = hasAudio
+      ? `- 瀏覽器初步辨識文字（僅供參考，請優先以實際音訊發音與高低音調為準）：${transcript || "（無文字稿）"}`
+      : `- 作答模式：靜音鍵盤打字造句（無錄音檔），學習者輸入的日文句子為：「${transcript || ""}」。請針對該文字句診斷動詞／形容詞變化、助詞接續與敬語自然度（pitch 分數請給 4 或 5 作為參考，並可選 1 個本句最需留意的重音陷阱詞塊以 type="pitch" 溫馨提醒重音核位置）。`;
+
     const promptText = `你是一位精通「東京標準語高低重音 (Pitch Accent)」與 JLPT N5-N2 口說教學的專業日文家教。
-請仔細聆聽學習者的日文錄音，針對「高低重音語調」、「動詞／形容詞變化」、「助詞與文法接續」、「敬語自然度」進行精準的詞塊級定位診斷。
+請針對學習者的作答進行「高低重音語調」、「動詞／形容詞變化」、「助詞與文法接續」、「敬語自然度」的精準詞塊級定位診斷。
 
 【題目資訊】
 - 級別與特訓：${question.level} / ${question.categoryLabel} (${question.grammarPoint || question.targetBadge || ""})
@@ -137,7 +142,7 @@
 - 參考重音標記（＼代表此拍後下降，無＼代表平板型[0]）：${refPitch}
 - 詞塊索引對照表（chunkIndex 從 0 到 ${question.chunks.length - 1}）：
 ${indexedChunks}
-- 瀏覽器初步辨識文字（僅供參考，請優先以實際音訊發音與高低音調為準）：${transcript || "（無文字稿）"}
+${modeNote}
 
 請嚴格輸出 JSON 物件（不要加 markdown 圍欄），結構如下：
 {

@@ -613,7 +613,46 @@ kbd {
 .viewport-meta-right {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-quick-kb {
+  background: rgba(36, 48, 71, 0.72);
+  color: var(--text-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.btn-quick-kb:hover {
+  background: var(--bg-button-hover);
+  color: var(--text-primary);
+  border-color: var(--border-active);
+}
+
+.btn-quick-kb.active {
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.44);
+}
+
+.ico-kb {
+  width: 12.5px;
+  height: 12.5px;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
   flex-shrink: 0;
 }
 
@@ -1280,14 +1319,46 @@ kbd {
   color: #fecdd3;
 }
 
+.manual-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .manual-input-row input {
-  width: 100%;
-  background: #141a26;
-  border: 1px solid var(--border-hairline);
-  color: #fff;
+  flex: 1;
+  min-width: 0;
+  background: #151d2d;
+  border: 1px solid var(--border-slot);
+  color: #f8fafc;
   padding: 8px 11px;
-  border-radius: 8px;
+  border-radius: 9px;
   font-size: 0.88rem;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.manual-input-row input:focus {
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.btn-submit-manual {
+  flex-shrink: 0;
+  background: #e2e8f0;
+  color: #0f172a;
+  border: none;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, transform 0.14s ease;
+}
+
+.btn-submit-manual:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
 }
 
 /* ==================== 6. Calm Monochrome Post-Recording Bar ==================== */
@@ -1296,6 +1367,15 @@ kbd {
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   animation: fadeIn 0.18s ease;
+}
+
+.post-record-bar.keyboard-only-review {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.post-record-bar.keyboard-only-review #btnReplayUser,
+.post-record-bar.keyboard-only-review #btnCompareAB {
+  display: none;
 }
 
 .btn-review {

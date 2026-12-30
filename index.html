@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JLPT 卡拉OK口說特訓機｜N5-N2 中翻日・重音・動詞敬語</title>
-  <link rel="stylesheet" href="styles.css?v=20261230a" />
+  <link rel="stylesheet" href="styles.css?v=20261230b" />
 </head>
 <body>
   <div class="app-shell">
@@ -156,6 +156,19 @@
                   <span><i class="leg-line-std"></i>標準</span>
                   <span><i class="leg-line-user"></i>實測音高</span>
                 </span>
+                <button id="btnQuickKeyboard" class="btn-quick-kb" type="button" title="不便開口時切換靜音鍵盤打字練習">
+                  <svg class="ico-kb" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <line x1="6" y1="9" x2="6.01" y2="9" />
+                    <line x1="10" y1="9" x2="10.01" y2="9" />
+                    <line x1="14" y1="9" x2="14.01" y2="9" />
+                    <line x1="18" y1="9" x2="18.01" y2="9" />
+                    <line x1="6" y1="13" x2="6.01" y2="13" />
+                    <line x1="18" y1="13" x2="18.01" y2="13" />
+                    <line x1="9" y1="15" x2="15" y2="15" />
+                  </svg>
+                  <span id="quickKeyboardLabel">打字</span>
+                </button>
                 <span class="accuracy-meter" id="accuracyMeter">
                   <strong id="accuracyScore">--%</strong>
                 </span>
@@ -180,7 +193,8 @@
             <div id="diagnosticTip" class="diagnostic-tip hidden"></div>
 
             <div class="manual-input-row hidden" id="manualInputRow">
-              <input type="text" id="manualJapaneseInput" placeholder="輸入日文假名或漢字即時填格比對..." autocomplete="off" />
+              <input type="text" id="manualJapaneseInput" placeholder="輸入日文假名或漢字，按 Enter 送出對答案..." autocomplete="off" enterkeyhint="send" />
+              <button id="btnSubmitManual" class="btn-submit-manual" type="button">送出</button>
             </div>
           </div>
         </section>
@@ -382,8 +396,8 @@
     </div>
   </div>
 
-  <script src="questions.js?v=20261230a"></script>
-  <script src="gemini.js?v=20261230a"></script>
-  <script src="app.js?v=20261230a"></script>
+  <script src="questions.js?v=20261230b"></script>
+  <script src="gemini.js?v=20261230b"></script>
+  <script src="app.js?v=20261230b"></script>
 </body>
 </html>
